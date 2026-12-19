@@ -201,24 +201,64 @@ void DashboardUI::drawIcon(LovyanGFX &c, const char *icon, int16_t cx, int16_t c
     }
 }
 
+void DashboardUI::drawClippedText(LovyanGFX &canvas, const char *txt, int16_t x, int16_t y,
+                                  int16_t maxW, textdatum_t datum, uint16_t color) {
+    if (!txt) return;
+    char buf[128];
+    strncpy(buf, txt, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+
+    if (maxW > 12 && canvas.textWidth(buf) > maxW) {
+        size_t len = strlen(buf);
+        while (len > 1) {
+            len--;
+            buf[len] = '\0';
+            char cand[132];
+            snprintf(cand, sizeof(cand), "%s..", buf);
+            if (canvas.textWidth(cand) <= maxW) {
+                strncpy(buf, cand, sizeof(buf) - 1);
+                buf[sizeof(buf) - 1] = '\0';
+                break;
+            }
+        }
+    }
+    canvas.setTextDatum(datum);
+    canvas.setTextColor(color);
+    canvas.drawString(buf, x, y);
+}
+
 void DashboardUI::drawButton(int16_t x, int16_t y, int16_t w, int16_t h, const char *label,
                              uint16_t bg, uint16_t fg, uint16_t border, bool bigFont) {
     _gfx->fillRoundRect(x, y, w, h, 10, bg);
     _gfx->drawRoundRect(x, y, w, h, 10, border);
-    _gfx->setFont(bigFont ? (const lgfx::IFont *)&fonts::FreeSansBold12pt7b
-                          : (const lgfx::IFont *)&fonts::FreeSansBold9pt7b);
-    _gfx->setTextDatum(middle_center);
-    _gfx->setTextColor(fg);
-    _gfx->drawString(label, x + w / 2, y + h / 2);
+    int16_t maxW = w - 10;
+    const lgfx::IFont *f = bigFont ? (const lgfx::IFont *)&fonts::FreeSansBold12pt7b
+                                   : (const lgfx::IFont *)&fonts::FreeSansBold9pt7b;
+    _gfx->setFont(f);
+    if (bigFont && _gfx->textWidth(label) > maxW) {
+        _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    }
+    if (_gfx->textWidth(label) > maxW) {
+        _gfx->setFont(&fonts::FreeSans9pt7b);
+    }
+    if (_gfx->textWidth(label) > maxW) {
+        _gfx->setFont(&fonts::Font2);
+    }
+    drawClippedText(*_gfx, label, x + w / 2, y + h / 2, maxW, middle_center, fg);
 }
 
 void DashboardUI::drawBadge(int16_t x, int16_t y, int16_t w, int16_t h, const char *label,
                             uint16_t bg, uint16_t fg) {
     _gfx->fillRoundRect(x, y, w, h, h / 2, bg);
+    int16_t maxW = w - 12;
     _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    _gfx->setTextDatum(middle_center);
-    _gfx->setTextColor(fg);
-    _gfx->drawString(label, x + w / 2, y + h / 2);
+    if (_gfx->textWidth(label) > maxW) {
+        _gfx->setFont(&fonts::FreeSans9pt7b);
+    }
+    if (_gfx->textWidth(label) > maxW) {
+        _gfx->setFont(&fonts::Font2);
+    }
+    drawClippedText(*_gfx, label, x + w / 2, y + h / 2, maxW, middle_center, fg);
 }
 
 void DashboardUI::drawHeader(int8_t navHighlight) {
@@ -231,14 +271,9 @@ void DashboardUI::drawHeader(int8_t navHighlight) {
     uint16_t dotCol = (_haStatus == 2) ? COL_OK : ((_haStatus == 1) ? COL_WARN : COL_ERR);
     _headerSpr.fillCircle(24, BAR_H / 2, 9, dotCol);
 
-    // Page title
+    // Page title (clipped cleanly before clock at x=314)
     _headerSpr.setFont(&fonts::FreeSansBold12pt7b);
-    _headerSpr.setTextDatum(middle_left);
-    _headerSpr.setTextColor(COL_TEXT_MAIN);
-    char shortTitle[18];
-    strncpy(shortTitle, _pageTitle, sizeof(shortTitle) - 1);
-    shortTitle[sizeof(shortTitle) - 1] = '\0';
-    _headerSpr.drawString(shortTitle, 44, BAR_H / 2);
+    drawClippedText(_headerSpr, _pageTitle, 44, BAR_H / 2, 260, middle_left, COL_TEXT_MAIN);
 
     // Clock
     _headerSpr.setFont(&fonts::FreeSansBold18pt7b);
@@ -301,10 +336,9 @@ void DashboardUI::drawSettingsHeader(const char *title, const char *rightBtn) {
     _headerSpr.setTextColor(COL_TEXT_MAIN);
     _headerSpr.drawString("< Back", 74, 32);
 
-    // Centered Title
+    // Centered Title (clipped between Back and right button/clock)
     _headerSpr.setFont(&fonts::FreeSansBold12pt7b);
-    _headerSpr.setTextColor(COL_CYAN);
-    _headerSpr.drawString(title, SCREEN_W / 2, 32);
+    drawClippedText(_headerSpr, title, SCREEN_W / 2, 32, 480, middle_center, COL_CYAN);
 
     if (rightBtn && *rightBtn) {
         _headerSpr.fillRoundRect(SCREEN_W - 134, 10, 120, 44, 10, COL_BORDER_OFF);
@@ -455,15 +489,13 @@ void DashboardUI::drawToast() {
     _toastSpr.drawFastHLine(0, 0, SCREEN_W, COL_BORDER_OFF);
 
     _toastSpr.setFont(&fonts::FreeSans9pt7b);
-    _toastSpr.setTextDatum(middle_left);
-    _toastSpr.setTextColor(_toastColor);
-    _toastSpr.drawString(_toastText, 18, TOAST_H / 2 + 1);
-
+    int16_t rightW = 0;
     if (_toastRight[0] != '\0') {
-        _toastSpr.setTextDatum(middle_right);
-        _toastSpr.setTextColor(COL_TEXT_MUTED);
-        _toastSpr.drawString(_toastRight, SCREEN_W - 18, TOAST_H / 2 + 1);
+        drawClippedText(_toastSpr, _toastRight, SCREEN_W - 18, TOAST_H / 2 + 1, 280, middle_right, COL_TEXT_MUTED);
+        rightW = min((int16_t)280, (int16_t)_toastSpr.textWidth(_toastRight)) + 20;
     }
+    int16_t maxLeftW = SCREEN_W - 36 - rightW;
+    drawClippedText(_toastSpr, _toastText, 18, TOAST_H / 2 + 1, maxLeftW, middle_left, _toastColor);
 
     _toastSpr.pushSprite(_gfx, 0, TOAST_Y);
 }
@@ -475,60 +507,48 @@ void DashboardUI::drawSetupScreen(bool apMode, const char *apSsid, const char *a
     drawHeader(0);
     _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
 
-    const int16_t cx = 56, cy = 86, cw = 688, ch = 334;
+    const int16_t cx = 44, cy = 84, cw = 712, ch = 338;
     _gfx->fillRoundRect(cx, cy, cw, ch, 18, COL_CARD_OFF);
     _gfx->drawRoundRect(cx, cy, cw, ch, 18, COL_CYAN);
     _gfx->drawRoundRect(cx + 1, cy + 1, cw - 2, ch - 2, 17, COL_CYAN);
 
-    _gfx->setTextDatum(middle_center);
     _gfx->setFont(&fonts::FreeSansBold18pt7b);
-    _gfx->setTextColor(COL_CYAN);
-    _gfx->drawString(apMode ? "Wi-Fi & Home Assistant Setup" : "Connect Home Assistant",
-                     SCREEN_W / 2, cy + 44);
+    drawClippedText(*_gfx, apMode ? "Wi-Fi & Home Assistant Setup" : "Connect Home Assistant",
+                    SCREEN_W / 2, cy + 44, cw - 40, middle_center, COL_CYAN);
 
-    _gfx->setTextDatum(middle_left);
+    const int16_t maxBodyW = cw - 68;
     if (apMode) {
         _gfx->setFont(&fonts::FreeSans12pt7b);
-        _gfx->setTextColor(COL_TEXT_MUTED);
-        _gfx->drawString("1. Connect phone/PC to Wi-Fi (or tap Gear icon above):", cx + 36, cy + 104);
+        drawClippedText(*_gfx, "1. Join setup Wi-Fi (or tap Gear icon above):", cx + 34, cy + 104, maxBodyW, middle_left, COL_TEXT_MUTED);
 
         char wifiLine[80];
         snprintf(wifiLine, sizeof(wifiLine), "SSID: %s   |   Pass: %s", apSsid, apPass);
         _gfx->setFont(&fonts::FreeSansBold12pt7b);
-        _gfx->setTextColor(COL_YELLOW);
-        _gfx->drawString(wifiLine, cx + 52, cy + 144);
+        drawClippedText(*_gfx, wifiLine, cx + 48, cy + 144, maxBodyW - 14, middle_left, COL_YELLOW);
 
         _gfx->setFont(&fonts::FreeSans12pt7b);
-        _gfx->setTextColor(COL_TEXT_MUTED);
-        _gfx->drawString("2. Open the built-in Web Configurator:", cx + 36, cy + 196);
+        drawClippedText(*_gfx, "2. Open the built-in Web Configurator:", cx + 34, cy + 196, maxBodyW, middle_left, COL_TEXT_MUTED);
 
         _gfx->setFont(&fonts::FreeSansBold18pt7b);
-        _gfx->setTextColor(COL_CYAN);
-        _gfx->drawString(webUrl, cx + 52, cy + 238);
+        drawClippedText(*_gfx, webUrl, cx + 48, cy + 238, maxBodyW - 14, middle_left, COL_CYAN);
 
         _gfx->setFont(&fonts::FreeSans12pt7b);
-        _gfx->setTextColor(COL_OK);
-        _gfx->drawString("3. Or tap the Settings gear to configure directly on screen!", cx + 36, cy + 294);
+        drawClippedText(*_gfx, "3. Or tap the Gear icon to configure on screen!", cx + 34, cy + 294, maxBodyW, middle_left, COL_OK);
     } else {
         _gfx->setFont(&fonts::FreeSans12pt7b);
-        _gfx->setTextColor(COL_TEXT_MUTED);
-        _gfx->drawString("1. Open the CrowPanel Web Configurator in your browser:", cx + 36, cy + 104);
+        drawClippedText(*_gfx, "1. Open the Web Configurator in your browser:", cx + 34, cy + 104, maxBodyW, middle_left, COL_TEXT_MUTED);
 
         _gfx->setFont(&fonts::FreeSansBold18pt7b);
-        _gfx->setTextColor(COL_YELLOW);
-        _gfx->drawString(webUrl, cx + 52, cy + 148);
+        drawClippedText(*_gfx, webUrl, cx + 48, cy + 148, maxBodyW - 14, middle_left, COL_YELLOW);
 
         _gfx->setFont(&fonts::FreeSans12pt7b);
-        _gfx->setTextColor(COL_TEXT_MUTED);
-        _gfx->drawString("2. Paste your HA Long-Lived Access Token", cx + 36, cy + 202);
+        drawClippedText(*_gfx, "2. Paste your HA Long-Lived Access Token", cx + 34, cy + 202, maxBodyW, middle_left, COL_TEXT_MUTED);
 
         char targetLine[96];
         snprintf(targetLine, sizeof(targetLine), "    Target HA: %s", haUrl ? haUrl : "");
-        _gfx->setTextColor(COL_TEXT_MAIN);
-        _gfx->drawString(targetLine, cx + 36, cy + 238);
+        drawClippedText(*_gfx, targetLine, cx + 34, cy + 238, maxBodyW, middle_left, COL_TEXT_MAIN);
 
-        _gfx->setTextColor(COL_OK);
-        _gfx->drawString("3. Auto-fill tiles or tap Settings gear for Wi-Fi / Mesh!", cx + 36, cy + 292);
+        drawClippedText(*_gfx, "3. Auto-fill tiles or tap Gear for Wi-Fi / Mesh!", cx + 34, cy + 292, maxBodyW, middle_left, COL_OK);
     }
     drawToast();
 }
@@ -547,77 +567,70 @@ void DashboardUI::drawSettingsMenu(const SettingsViewData &d) {
     const int16_t cardH = 324;
     const int16_t cardX[3] = {22, 281, 540};
 
+    const int16_t cardTextMaxW = cardW - 24;
+
     // --- Card 0: Set Wi-Fi ---
     _gfx->fillRoundRect(cardX[0], cardY, cardW, cardH, 16, COL_CARD_OFF);
     _gfx->drawRoundRect(cardX[0], cardY, cardW, cardH, 16, d.wifiConnected ? COL_OK : COL_CYAN);
     drawWifiIcon(*_gfx, cardX[0] + cardW / 2, cardY + 62, d.wifiConnected ? COL_OK : COL_CYAN, COL_CARD_OFF);
-    _gfx->setTextDatum(middle_center);
     _gfx->setFont(&fonts::FreeSansBold12pt7b);
-    _gfx->setTextColor(COL_TEXT_MAIN);
-    _gfx->drawString("Set Wi-Fi", cardX[0] + cardW / 2, cardY + 122);
-    drawBadge(cardX[0] + 49, cardY + 148, 140, 30,
+    drawClippedText(*_gfx, "Set Wi-Fi", cardX[0] + cardW / 2, cardY + 122, cardTextMaxW, middle_center, COL_TEXT_MAIN);
+    drawBadge(cardX[0] + 39, cardY + 148, 160, 30,
               d.wifiConnected ? "Connected" : (d.wifiConnecting ? "Connecting" : "AP Setup"),
               d.wifiConnected ? 0x12A5 : 0x71A0,
               d.wifiConnected ? COL_OK : COL_YELLOW);
     _gfx->setFont(&fonts::FreeSans9pt7b);
-    _gfx->setTextColor(COL_TEXT_MUTED);
-    String wSsid = d.wifiSsid.isEmpty() ? "(not set)" : ConfigStore::sanitizeAscii(d.wifiSsid, 20);
-    _gfx->drawString(wSsid.c_str(), cardX[0] + cardW / 2, cardY + 210);
-    _gfx->drawString(d.ipStr.c_str(), cardX[0] + cardW / 2, cardY + 236);
+    String wSsid = d.wifiSsid.isEmpty() ? "(not set)" : ConfigStore::sanitizeAscii(d.wifiSsid, 24);
+    drawClippedText(*_gfx, wSsid.c_str(), cardX[0] + cardW / 2, cardY + 210, cardTextMaxW, middle_center, COL_TEXT_MUTED);
+    drawClippedText(*_gfx, d.ipStr.c_str(), cardX[0] + cardW / 2, cardY + 238, cardTextMaxW, middle_center, COL_TEXT_MUTED);
     if (d.wifiConnected) {
         char sig[32];
         snprintf(sig, sizeof(sig), "Ch %u | %d dBm", (unsigned)d.wifiChannel, (int)d.rssi);
-        _gfx->drawString(sig, cardX[0] + cardW / 2, cardY + 262);
+        drawClippedText(*_gfx, sig, cardX[0] + cardW / 2, cardY + 266, cardTextMaxW, middle_center, COL_TEXT_MUTED);
     } else {
-        _gfx->drawString("Tap to scan & join", cardX[0] + cardW / 2, cardY + 262);
+        drawClippedText(*_gfx, "Tap to scan & join", cardX[0] + cardW / 2, cardY + 266, cardTextMaxW, middle_center, COL_TEXT_MUTED);
     }
 
     // --- Card 1: Set Home Assistant ---
     _gfx->fillRoundRect(cardX[1], cardY, cardW, cardH, 16, COL_CARD_OFF);
     _gfx->drawRoundRect(cardX[1], cardY, cardW, cardH, 16, d.haConnected ? COL_OK : COL_WARN);
     drawIcon(*_gfx, "home", cardX[1] + cardW / 2, cardY + 62, d.haConnected ? COL_OK : COL_WARN, COL_CARD_OFF);
-    _gfx->setTextDatum(middle_center);
     _gfx->setFont(&fonts::FreeSansBold12pt7b);
-    _gfx->setTextColor(COL_TEXT_MAIN);
-    _gfx->drawString("Home Assistant", cardX[1] + cardW / 2, cardY + 122);
-    drawBadge(cardX[1] + 44, cardY + 148, 150, 30,
+    drawClippedText(*_gfx, "Home Assistant", cardX[1] + cardW / 2, cardY + 122, cardTextMaxW, middle_center, COL_TEXT_MAIN);
+    drawBadge(cardX[1] + 39, cardY + 148, 160, 30,
               d.haConnected ? "Connected" : (d.hasHaToken ? "Disconnected" : "Needs Token"),
               d.haConnected ? 0x12A5 : 0x71A0,
               d.haConnected ? COL_OK : COL_YELLOW);
     _gfx->setFont(&fonts::FreeSans9pt7b);
-    _gfx->setTextColor(COL_TEXT_MUTED);
-    String shortUrl = ConfigStore::sanitizeAscii(d.haUrl, 22);
-    _gfx->drawString(shortUrl.c_str(), cardX[1] + cardW / 2, cardY + 210);
+    String shortUrl = ConfigStore::sanitizeAscii(d.haUrl, 36);
+    drawClippedText(*_gfx, shortUrl.c_str(), cardX[1] + cardW / 2, cardY + 210, cardTextMaxW, middle_center, COL_TEXT_MUTED);
     char entLine[32];
     if (d.haConnected) {
         snprintf(entLine, sizeof(entLine), "%u entities loaded", (unsigned)d.haEntityCount);
     } else {
         snprintf(entLine, sizeof(entLine), "Token: %s", d.hasHaToken ? "Saved" : "Not set");
     }
-    _gfx->drawString(entLine, cardX[1] + cardW / 2, cardY + 236);
-    _gfx->drawString("Tap to configure", cardX[1] + cardW / 2, cardY + 262);
+    drawClippedText(*_gfx, entLine, cardX[1] + cardW / 2, cardY + 238, cardTextMaxW, middle_center, COL_TEXT_MUTED);
+    drawClippedText(*_gfx, "Tap to configure", cardX[1] + cardW / 2, cardY + 266, cardTextMaxW, middle_center, COL_TEXT_MUTED);
 
     // --- Card 2: Set UniversalMesh ---
     _gfx->fillRoundRect(cardX[2], cardY, cardW, cardH, 16, COL_CARD_OFF);
     _gfx->drawRoundRect(cardX[2], cardY, cardW, cardH, 16, d.mesh.enabled ? COL_PURPLE : COL_BORDER_OFF);
     drawMeshIcon(*_gfx, cardX[2] + cardW / 2, cardY + 62, d.mesh.enabled ? COL_PURPLE : COL_TEXT_MUTED);
-    _gfx->setTextDatum(middle_center);
     _gfx->setFont(&fonts::FreeSansBold12pt7b);
-    _gfx->setTextColor(COL_TEXT_MAIN);
-    _gfx->drawString("UniversalMesh", cardX[2] + cardW / 2, cardY + 122);
-    drawBadge(cardX[2] + 44, cardY + 148, 150, 30,
+    drawClippedText(*_gfx, "UniversalMesh", cardX[2] + cardW / 2, cardY + 122, cardTextMaxW, middle_center, COL_TEXT_MAIN);
+    drawBadge(cardX[2] + 39, cardY + 148, 160, 30,
               d.mesh.enabled ? (d.mesh.registered ? "ON (Joined)" : "ON (Sensor)") : "OFF",
               d.mesh.enabled ? 0x12A5 : COL_BORDER_OFF,
               d.mesh.enabled ? COL_OK : COL_TEXT_MUTED);
     _gfx->setFont(&fonts::FreeSans9pt7b);
-    _gfx->setTextColor(COL_TEXT_MUTED);
-    _gfx->drawString(d.mesh.nodeName, cardX[2] + cardW / 2, cardY + 210);
-    char meshInfo[36];
-    snprintf(meshInfo, sizeof(meshInfo), "Ch %u | %.1fC", (unsigned)d.mesh.channel, d.mesh.cpuTempC);
-    _gfx->drawString(meshInfo, cardX[2] + cardW / 2, cardY + 236);
+    drawClippedText(*_gfx, d.mesh.nodeName, cardX[2] + cardW / 2, cardY + 210, cardTextMaxW, middle_center, COL_TEXT_MUTED);
+    char meshInfo[40];
+    snprintf(meshInfo, sizeof(meshInfo), "Ch:%s | RF:%u | %.0fC", d.mesh.meshChannel, (unsigned)d.mesh.channel, d.mesh.cpuTempC);
+    drawClippedText(*_gfx, meshInfo, cardX[2] + cardW / 2, cardY + 238, cardTextMaxW, middle_center, COL_TEXT_MUTED);
     char pktInfo[36];
     snprintf(pktInfo, sizeof(pktInfo), "TX:%u  RX:%u", (unsigned)d.mesh.txPackets, (unsigned)d.mesh.rxPackets);
-    _gfx->drawString(pktInfo, cardX[2] + cardW / 2, cardY + 262);
+    drawClippedText(*_gfx, pktInfo, cardX[2] + cardW / 2, cardY + 266, cardTextMaxW, middle_center, COL_TEXT_MUTED);
 
     drawToast();
 }
@@ -647,9 +660,8 @@ void DashboardUI::drawSettingsWifi(const SettingsViewData &d,
     _gfx->setTextColor(COL_TEXT_MUTED);
     _gfx->drawString("SSID", 36, 146);
     _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    _gfx->setTextColor(COL_TEXT_MAIN);
-    String ssidShown = d.wifiSsid.isEmpty() ? "(not set)" : ConfigStore::sanitizeAscii(d.wifiSsid, 18);
-    _gfx->drawString(ssidShown.c_str(), 36, 170);
+    String ssidShown = d.wifiSsid.isEmpty() ? "(not set)" : ConfigStore::sanitizeAscii(d.wifiSsid, 28);
+    drawClippedText(*_gfx, ssidShown.c_str(), 36, 170, 236, middle_left, COL_TEXT_MAIN);
     drawButton(284, 144, 92, 38, "Edit", COL_CYAN, TFT_BLACK, COL_CYAN);
 
     _gfx->setTextDatum(middle_left);
@@ -705,10 +717,8 @@ void DashboardUI::drawSettingsWifi(const SettingsViewData &d,
             _gfx->drawRoundRect(424, ry, 340, 44, 8, COL_BORDER_OFF);
 
             _gfx->setFont(&fonts::FreeSansBold9pt7b);
-            _gfx->setTextDatum(middle_left);
-            _gfx->setTextColor(COL_TEXT_MAIN);
-            String nm = ConfigStore::sanitizeAscii(scanList[i].ssid, 20);
-            _gfx->drawString(nm.c_str(), 438, ry + 22);
+            String nm = ConfigStore::sanitizeAscii(scanList[i].ssid, 28);
+            drawClippedText(*_gfx, nm.c_str(), 438, ry + 22, 224, middle_left, COL_TEXT_MAIN);
 
             char rssiBuf[16];
             snprintf(rssiBuf, sizeof(rssiBuf), "%d dBm", (int)scanList[i].rssi);
@@ -751,9 +761,8 @@ void DashboardUI::drawSettingsHA(const SettingsViewData &d) {
     _gfx->setTextColor(COL_TEXT_MUTED);
     _gfx->drawString("Home Assistant URL:", 48, 160);
     _gfx->setFont(&fonts::FreeSansBold12pt7b);
-    _gfx->setTextColor(COL_TEXT_MAIN);
-    String uShown = ConfigStore::sanitizeAscii(d.haUrl, 34);
-    _gfx->drawString(uShown.c_str(), 48, 190);
+    String uShown = ConfigStore::sanitizeAscii(d.haUrl, 48);
+    drawClippedText(*_gfx, uShown.c_str(), 48, 190, 526, middle_left, COL_TEXT_MAIN);
     drawButton(590, 152, 160, 48, "Edit URL", COL_CYAN, TFT_BLACK, COL_CYAN);
 
     // Token row
@@ -768,12 +777,10 @@ void DashboardUI::drawSettingsHA(const SettingsViewData &d) {
 
     // Browser helper hint
     _gfx->drawFastHLine(48, 294, 704, COL_BORDER_OFF);
-    _gfx->setTextDatum(middle_left);
     _gfx->setFont(&fonts::FreeSans9pt7b);
-    _gfx->setTextColor(COL_CYAN);
     char tip[96];
-    snprintf(tip, sizeof(tip), "Tip: Easily paste long HA tokens & edit 4x2 tiles at  %s", d.webUrl.c_str());
-    _gfx->drawString(tip, 48, 318);
+    snprintf(tip, sizeof(tip), "Tip: Paste long HA tokens & edit tiles at %s", d.webUrl.c_str());
+    drawClippedText(*_gfx, tip, 48, 318, 704, middle_left, COL_CYAN);
 
     // Action buttons
     drawButton(48,  348, 218, 54, "Reconnect HA", COL_OK, TFT_BLACK, COL_OK);
@@ -792,44 +799,39 @@ void DashboardUI::drawSettingsUM(const SettingsViewData &d) {
     drawSettingsHeader("Set UniversalMesh");
     _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
 
-    // Top Enable/Disable Toggle Banner
+    // Top Enable/Disable Toggle Banner (x=20..780, y=76..144)
     _gfx->fillRoundRect(20, 76, 760, 68, 14, COL_CARD_OFF);
     _gfx->drawRoundRect(20, 76, 760, 68, 14, d.mesh.enabled ? COL_OK : COL_BORDER_OFF);
 
-    _gfx->setTextDatum(middle_left);
     _gfx->setFont(&fonts::FreeSansBold12pt7b);
-    _gfx->setTextColor(COL_TEXT_MAIN);
-    _gfx->drawString("UniversalMesh Sensor Node", 40, 98);
+    drawClippedText(*_gfx, "UniversalMesh Sensor Node", 38, 98, 550, middle_left, COL_TEXT_MAIN);
     _gfx->setFont(&fonts::FreeSans9pt7b);
-    _gfx->setTextColor(COL_TEXT_MUTED);
-    _gfx->drawString("Acts as ESP-NOW sensor node & Wijk client when switched ON", 40, 125);
+    drawClippedText(*_gfx, "ESP-NOW sensor node & Wijk client", 38, 124, 550, middle_left, COL_TEXT_MUTED);
 
-    drawButton(612, 88, 150, 44,
+    drawButton(614, 88, 148, 44,
                d.mesh.enabled ? "ON" : "OFF",
                d.mesh.enabled ? COL_OK : COL_BORDER_OFF,
                d.mesh.enabled ? TFT_BLACK : COL_TEXT_MUTED,
                d.mesh.enabled ? TFT_WHITE : COL_TEXT_MUTED,
                true);
 
-    // Left Card: Live Sensor Node Status
+    // Left Card: Live Sensor Node Status (x=20..392, w=372; inner x=34..378, maxW=344)
     _gfx->fillRoundRect(20, 158, 372, 268, 14, COL_CARD_OFF);
     _gfx->drawRoundRect(20, 158, 372, 268, 14, COL_BORDER_OFF);
 
-    _gfx->setTextDatum(middle_left);
     _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    _gfx->setTextColor(COL_PURPLE);
-    _gfx->drawString("Sensor Node Status", 36, 180);
+    drawClippedText(*_gfx, "Node Status", 34, 180, 184, middle_left, COL_PURPLE);
 
-    drawBadge(240, 166, 136, 28,
+    drawBadge(230, 166, 148, 28,
               !d.mesh.enabled ? "Disabled" : (d.mesh.registered ? "Wijk Joined" : "Scanning..."),
               !d.mesh.enabled ? COL_BORDER_OFF : (d.mesh.registered ? 0x12A5 : 0x71A0),
               !d.mesh.enabled ? COL_TEXT_MUTED : (d.mesh.registered ? COL_OK : COL_YELLOW));
 
     _gfx->setFont(&fonts::FreeSans9pt7b);
-    _gfx->setTextColor(COL_TEXT_MAIN);
-    char b1[56], b2[56], b3[56], b4[56], b5[56], b6[56], b7[56];
-    snprintf(b1, sizeof(b1), "Local MAC: %s", d.mesh.localMac);
-    snprintf(b2, sizeof(b2), "Home Wijk: %s",
+    const int16_t leftMaxW = 342;
+    char b1[64], b2[64], b3[64], b4[64], b5[64], b6[64], b7[64];
+    snprintf(b1, sizeof(b1), "MAC: %s", d.mesh.localMac);
+    snprintf(b2, sizeof(b2), "Wijk: %s",
              d.mesh.homeWijkName[0] ? d.mesh.homeWijkName : d.mesh.homeWijkMac);
     snprintf(b3, sizeof(b3), "Mesh Ch: %s (0x%04X)",
              d.mesh.meshChannel, (unsigned)d.mesh.channelHash);
@@ -852,83 +854,69 @@ void DashboardUI::drawSettingsUM(const SettingsViewData &d) {
                  (int)d.mesh.lastTxAgeSec);
     } else {
         snprintf(b7, sizeof(b7), "Last RX: %s",
-                 d.mesh.lastRxMsg[0] ? ConfigStore::sanitizeAscii(d.mesh.lastRxMsg, 24).c_str() : "(none)");
+                 d.mesh.lastRxMsg[0] ? ConfigStore::sanitizeAscii(d.mesh.lastRxMsg, 30).c_str() : "(none)");
     }
 
-    _gfx->drawString(b1, 36, 214);
-    _gfx->drawString(b2, 36, 242);
-    _gfx->setTextColor(COL_CYAN);
-    _gfx->drawString(b3, 36, 270);
-    _gfx->setTextColor(d.mesh.encrypted ? COL_OK : COL_WARN);
-    _gfx->drawString(b4, 36, 298);
-    _gfx->setTextColor(COL_TEXT_MAIN);
-    _gfx->drawString(b5, 36, 326);
-    _gfx->drawString(b6, 36, 354);
-    _gfx->setTextColor(d.mesh.lastTxOk ? COL_OK : COL_TEXT_MUTED);
-    _gfx->drawString(b7, 36, 386);
+    drawClippedText(*_gfx, b1, 34, 214, leftMaxW, middle_left, COL_TEXT_MAIN);
+    drawClippedText(*_gfx, b2, 34, 242, leftMaxW, middle_left, COL_TEXT_MAIN);
+    drawClippedText(*_gfx, b3, 34, 270, leftMaxW, middle_left, COL_CYAN);
+    drawClippedText(*_gfx, b4, 34, 298, leftMaxW, middle_left, d.mesh.encrypted ? COL_OK : COL_WARN);
+    drawClippedText(*_gfx, b5, 34, 326, leftMaxW, middle_left, COL_TEXT_MAIN);
+    drawClippedText(*_gfx, b6, 34, 354, leftMaxW, middle_left, COL_TEXT_MAIN);
+    drawClippedText(*_gfx, b7, 34, 386, leftMaxW, middle_left, d.mesh.lastTxOk ? COL_OK : COL_TEXT_MUTED);
 
-    // Right Card: Node Parameters, Channel & Encryption Controls
+    // Right Card: Node Parameters, Channel & Encryption Controls (x=408..780, w=372; inner x=420..766)
     _gfx->fillRoundRect(408, 158, 372, 268, 14, COL_CARD_OFF);
     _gfx->drawRoundRect(408, 158, 372, 268, 14, COL_BORDER_OFF);
 
-    // Row 1: Node Name
-    _gfx->setTextDatum(middle_left);
+    // Row 1: Node Name (y=168..204)
     _gfx->setFont(&fonts::FreeSans9pt7b);
-    _gfx->setTextColor(COL_TEXT_MUTED);
-    _gfx->drawString("Node:", 422, 186);
+    drawClippedText(*_gfx, "Node:", 420, 186, 56, middle_left, COL_TEXT_MUTED);
     _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    _gfx->setTextColor(COL_TEXT_MAIN);
-    _gfx->drawString(ConfigStore::sanitizeAscii(d.mesh.nodeName, 16).c_str(), 484, 186);
-    drawButton(680, 168, 86, 36, "Edit", COL_CYAN, TFT_BLACK, COL_CYAN);
+    drawClippedText(*_gfx, ConfigStore::sanitizeAscii(d.mesh.nodeName, 22).c_str(), 478, 186, 194, middle_left, COL_TEXT_MAIN);
+    drawButton(682, 168, 84, 36, "Edit", COL_CYAN, TFT_BLACK, COL_CYAN);
 
-    // Row 2: Mesh Channel (logical channel: "1" or custom)
-    _gfx->setTextDatum(middle_left);
+    // Row 2: Mesh Channel (y=212..248)
     _gfx->setFont(&fonts::FreeSans9pt7b);
-    _gfx->setTextColor(COL_TEXT_MUTED);
-    _gfx->drawString("Mesh Ch:", 422, 230);
+    drawClippedText(*_gfx, "Mesh Ch:", 420, 230, 82, middle_left, COL_TEXT_MUTED);
     _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    _gfx->setTextColor(COL_CYAN);
-    _gfx->drawString(ConfigStore::sanitizeAscii(d.mesh.meshChannel, 14).c_str(), 508, 230);
-    drawButton(680, 212, 86, 36, "Edit", COL_CYAN, TFT_BLACK, COL_CYAN);
+    drawClippedText(*_gfx, ConfigStore::sanitizeAscii(d.mesh.meshChannel, 22).c_str(), 506, 230, 166, middle_left, COL_CYAN);
+    drawButton(682, 212, 84, 36, "Edit", COL_CYAN, TFT_BLACK, COL_CYAN);
 
-    // Row 3: Encryption (Salt & Network Key)
-    _gfx->setTextDatum(middle_left);
+    // Row 3: Encryption (Salt & Network Key, y=256..292)
     _gfx->setFont(&fonts::FreeSans9pt7b);
-    _gfx->setTextColor(COL_TEXT_MUTED);
-    _gfx->drawString("Crypto:", 422, 274);
-    drawButton(506, 256, 124, 36, d.mesh.hasSalt ? "Salt *" : "Set Salt",
+    drawClippedText(*_gfx, "Crypto:", 420, 274, 70, middle_left, COL_TEXT_MUTED);
+    drawButton(496, 256, 130, 36, d.mesh.hasSalt ? "Salt *" : "Set Salt",
                d.mesh.hasSalt ? 0x12A5 : COL_BORDER_OFF,
                d.mesh.hasSalt ? COL_OK : COL_TEXT_MAIN,
                d.mesh.hasSalt ? COL_OK : COL_TEXT_MUTED);
-    drawButton(642, 256, 124, 36, d.mesh.hasNetworkKey ? "Key *" : "Set Key",
+    drawButton(636, 256, 130, 36, d.mesh.hasNetworkKey ? "Key *" : "Set Key",
                d.mesh.hasNetworkKey ? 0x12A5 : COL_BORDER_OFF,
                d.mesh.hasNetworkKey ? COL_OK : COL_TEXT_MAIN,
                d.mesh.hasNetworkKey ? COL_OK : COL_TEXT_MUTED);
 
-    // Row 4: Sensor Interval & Fallback RF Channel
-    char intStr[20], chStr[16];
+    // Row 4: Sensor Interval & Fallback RF Channel (y=304..340, strictly inside x=420..766)
+    char intStr[16], chStr[16];
     snprintf(intStr, sizeof(intStr), "%us", (unsigned)d.mesh.intervalSec);
-    snprintf(chStr, sizeof(chStr), "RF %u", (unsigned)d.mesh.channel);
-    _gfx->setTextDatum(middle_left);
+    snprintf(chStr, sizeof(chStr), "RF%u", (unsigned)d.mesh.channel);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    drawClippedText(*_gfx, "Int:", 420, 322, 32, middle_left, COL_TEXT_MUTED);
     _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    _gfx->setTextColor(COL_TEXT_MAIN);
-    _gfx->drawString(intStr, 422, 322);
-    drawButton(476, 304, 48, 36, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
-    drawButton(530, 304, 48, 36, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawClippedText(*_gfx, intStr, 452, 322, 48, middle_left, COL_TEXT_MAIN);
+    drawButton(504, 304, 38, 36, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(546, 304, 38, 36, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
 
-    _gfx->setTextDatum(middle_left);
     _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    _gfx->setTextColor(COL_TEXT_MAIN);
-    _gfx->drawString(chStr, 594, 322);
-    drawButton(660, 304, 48, 36, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
-    drawButton(716, 304, 48, 36, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawClippedText(*_gfx, chStr, 598, 322, 68, middle_left, COL_TEXT_MAIN);
+    drawButton(680, 304, 38, 36, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(724, 304, 42, 36, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
 
-    // Actions
-    drawButton(422, 360, 166, 52, "Scan Wijks",
+    // Row 5: Actions (y=358..410, x=420..766)
+    drawButton(420, 358, 168, 52, "Scan Wijks",
                d.mesh.enabled ? COL_CYAN : COL_BORDER_OFF,
                d.mesh.enabled ? TFT_BLACK : COL_TEXT_MUTED,
                d.mesh.enabled ? COL_CYAN : COL_BORDER_OFF);
-    drawButton(600, 360, 166, 52, "Send Sensor",
+    drawButton(598, 358, 168, 52, "Send Sensor",
                d.mesh.enabled ? COL_OK : COL_BORDER_OFF,
                d.mesh.enabled ? TFT_BLACK : COL_TEXT_MUTED,
                d.mesh.enabled ? COL_OK : COL_BORDER_OFF);
@@ -1234,18 +1222,15 @@ void DashboardUI::drawTileConfig(const TileConfigViewData &d) {
     _gfx->setTextColor(COL_TEXT_MUTED);
     _gfx->drawString("Entity:", 32, 98);
     _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    _gfx->setTextColor(COL_CYAN);
-    String eidShown = d.tile.entityId.isEmpty() ? "(tap entity on right)" : ConfigStore::sanitizeAscii(d.tile.entityId, 28);
-    _gfx->drawString(eidShown.c_str(), 32, 122);
+    String eidShown = d.tile.entityId.isEmpty() ? "(tap entity on right)" : ConfigStore::sanitizeAscii(d.tile.entityId, 38);
+    drawClippedText(*_gfx, eidShown.c_str(), 32, 122, 338, middle_left, COL_CYAN);
 
     // Label row
     _gfx->setFont(&fonts::FreeSans9pt7b);
-    _gfx->setTextColor(COL_TEXT_MUTED);
-    _gfx->drawString("Label:", 32, 162);
+    drawClippedText(*_gfx, "Label:", 32, 162, 60, middle_left, COL_TEXT_MUTED);
     _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    _gfx->setTextColor(COL_TEXT_MAIN);
-    String lblShown = d.tile.label.isEmpty() ? "(auto)" : ConfigStore::sanitizeAscii(d.tile.label, 16);
-    _gfx->drawString(lblShown.c_str(), 96, 162);
+    String lblShown = d.tile.label.isEmpty() ? "(auto)" : ConfigStore::sanitizeAscii(d.tile.label, 24);
+    drawClippedText(*_gfx, lblShown.c_str(), 94, 162, 182, middle_left, COL_TEXT_MAIN);
     drawButton(284, 144, 86, 36, "Edit", COL_CYAN, TFT_BLACK, COL_CYAN);
 
     // Card Type & Icon cycle buttons
@@ -1302,22 +1287,17 @@ void DashboardUI::drawTileConfig(const TileConfigViewData &d) {
             _gfx->fillRoundRect(412, ry, 358, 42, 8, sel ? 0x12A5 : COL_BG);
             _gfx->drawRoundRect(412, ry, 358, 42, 8, sel ? COL_OK : COL_BORDER_OFF);
 
-            _gfx->setTextDatum(middle_left);
             _gfx->setFont(&fonts::FreeSansBold9pt7b);
-            _gfx->setTextColor(COL_TEXT_MAIN);
-            String nm = ConfigStore::sanitizeAscii(d.visibleEntities[i].friendlyName, 22);
-            _gfx->drawString(nm.c_str(), 422, ry + 14);
+            String nm = ConfigStore::sanitizeAscii(d.visibleEntities[i].friendlyName, 28);
+            drawClippedText(*_gfx, nm.c_str(), 422, ry + 14, 244, middle_left, COL_TEXT_MAIN);
 
             _gfx->setFont(&fonts::Font0);
-            _gfx->setTextColor(COL_TEXT_MUTED);
-            String idSmall = ConfigStore::sanitizeAscii(d.visibleEntities[i].entityId, 34);
-            _gfx->drawString(idSmall.c_str(), 422, ry + 31);
+            String idSmall = ConfigStore::sanitizeAscii(d.visibleEntities[i].entityId, 42);
+            drawClippedText(*_gfx, idSmall.c_str(), 422, ry + 31, 244, middle_left, COL_TEXT_MUTED);
 
-            _gfx->setTextDatum(middle_right);
             _gfx->setFont(&fonts::FreeSans9pt7b);
-            _gfx->setTextColor(COL_CYAN);
-            String stShort = ConfigStore::sanitizeAscii(d.visibleEntities[i].state, 8);
-            _gfx->drawString(stShort.c_str(), 760, ry + 21);
+            String stShort = ConfigStore::sanitizeAscii(d.visibleEntities[i].state, 10);
+            drawClippedText(*_gfx, stShort.c_str(), 760, ry + 21, 86, middle_right, COL_CYAN);
         }
     }
 
@@ -1652,17 +1632,17 @@ HitResult DashboardUI::hitTest(int16_t x, int16_t y) const {
             return r;
         }
         if (_view == ScreenView::SETTINGS_UM) {
-            if (inRect(x, y, 596, 78,  180, 64)) { r.area = HitArea::UM_TOGGLE; return r; }
-            if (inRect(x, y, 676, 164, 94,  44)) { r.area = HitArea::UM_EDIT_NAME; return r; }
-            if (inRect(x, y, 676, 208, 94,  44)) { r.area = HitArea::UM_EDIT_MESH_CH; return r; }
-            if (inRect(x, y, 502, 252, 132, 44)) { r.area = HitArea::UM_EDIT_SALT; return r; }
-            if (inRect(x, y, 638, 252, 132, 44)) { r.area = HitArea::UM_EDIT_NETKEY; return r; }
-            if (inRect(x, y, 472, 300, 54,  44)) { r.area = HitArea::UM_INT_DEC; return r; }
-            if (inRect(x, y, 528, 300, 54,  44)) { r.area = HitArea::UM_INT_INC; return r; }
-            if (inRect(x, y, 656, 300, 54,  44)) { r.area = HitArea::UM_CH_DEC; return r; }
-            if (inRect(x, y, 712, 300, 54,  44)) { r.area = HitArea::UM_CH_INC; return r; }
-            if (inRect(x, y, 418, 356, 174, 60)) { r.area = HitArea::UM_SCAN_WIJKS; return r; }
-            if (inRect(x, y, 596, 356, 174, 60)) { r.area = HitArea::UM_SEND_NOW; return r; }
+            if (inRect(x, y, 598, 78,  180, 64)) { r.area = HitArea::UM_TOGGLE; return r; }
+            if (inRect(x, y, 678, 164, 92,  44)) { r.area = HitArea::UM_EDIT_NAME; return r; }
+            if (inRect(x, y, 678, 208, 92,  44)) { r.area = HitArea::UM_EDIT_MESH_CH; return r; }
+            if (inRect(x, y, 492, 252, 136, 44)) { r.area = HitArea::UM_EDIT_SALT; return r; }
+            if (inRect(x, y, 632, 252, 138, 44)) { r.area = HitArea::UM_EDIT_NETKEY; return r; }
+            if (inRect(x, y, 500, 300, 44,  44)) { r.area = HitArea::UM_INT_DEC; return r; }
+            if (inRect(x, y, 544, 300, 44,  44)) { r.area = HitArea::UM_INT_INC; return r; }
+            if (inRect(x, y, 676, 300, 44,  44)) { r.area = HitArea::UM_CH_DEC; return r; }
+            if (inRect(x, y, 722, 300, 48,  44)) { r.area = HitArea::UM_CH_INC; return r; }
+            if (inRect(x, y, 416, 354, 174, 60)) { r.area = HitArea::UM_SCAN_WIJKS; return r; }
+            if (inRect(x, y, 594, 354, 176, 60)) { r.area = HitArea::UM_SEND_NOW; return r; }
             return r;
         }
     }

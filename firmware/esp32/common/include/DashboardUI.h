@@ -343,6 +343,8 @@ private:
     void drawMeshIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, uint16_t fg);
     void drawSliderBar(int16_t x, int16_t y, int16_t w, int16_t h, float frac,
                        uint16_t fillCol, const char *leftLbl, const char *rightVal);
+    void drawClippedText(LovyanGFX &canvas, const char *txt, int16_t x, int16_t y,
+                         int16_t maxW, textdatum_t datum, uint16_t color);
     void drawButton(int16_t x, int16_t y, int16_t w, int16_t h, const char *label,
                     uint16_t bg, uint16_t fg, uint16_t border, bool bigFont = false);
     void drawBadge(int16_t x, int16_t y, int16_t w, int16_t h, const char *label,

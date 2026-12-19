@@ -51,14 +51,25 @@ enum class KbTarget : uint8_t {
     UM_NAME,
     UM_MESH_CH,
     UM_SALT,
-    UM_NETKEY
+    UM_NETKEY,
+    TILE_LABEL
 };
 static KbTarget kbTarget = KbTarget::NONE;
 static ScreenView kbReturnView = ScreenView::SETTINGS_MENU;
 static ScreenView emergencyReturnView = ScreenView::DASHBOARD;
 static String kbPickedSsid;
 
+static EntityControlData ctrlData;
+static TileConfigViewData tcfgData;
+static bool draggingSlider = false;
+static bool draggingSecondary = false;
+static unsigned long lastDragDrawMs = 0;
+
 static const uint16_t UM_INTERVAL_STEPS[] = {15, 30, 60, 120, 300, 600};
+static const char *CARD_TYPE_LIST[] = {"auto", "slider", "toggle", "cover", "climate", "sensor"};
+static const char *ICON_LIST[]      = {"light", "cover", "climate", "switch", "scene", "media", "sensor", "lock", "fan", "temp", "power", "home"};
+static const char *SWATCH_HEX_LIST[] = {"FD20", "05DF", "266B", "A25F", "3B5F", "F986", "F8B2"};
+static const char *TCFG_FILTERS[]    = {"all", "light", "cover", "climate", "switch", "sensor"};
 
 static String getWebUrl() {
     if (WiFi.status() == WL_CONNECTED) {
@@ -213,8 +224,285 @@ static void refreshFullScreen(bool forceDashboard = false) {
     }
 }
 
+static bool buildEntityControlData(int slot, EntityControlData &out) {
+    out = EntityControlData{};
+    if (currentPage < 0 || currentPage >= (int)cfg.pages.size()) return false;
+    const auto &tiles = cfg.pages[currentPage].tiles;
+    if (slot < 0 || slot >= (int)tiles.size() || tiles[slot].entityId.isEmpty()) return false;
+
+    const TileConfig &tc = tiles[slot];
+    out.slot = (int8_t)slot;
+    out.entityId = tc.entityId;
+    int dot = tc.entityId.indexOf('.');
+    out.domain = (dot > 0) ? tc.entityId.substring(0, dot) : "";
+    String tail = (dot > 0) ? tc.entityId.substring(dot + 1) : tc.entityId;
+    tail.replace("_", " ");
+
+    const HAEntityState *st = ha.findEntity(tc.entityId);
+    out.title = !tc.label.isEmpty() ? tc.label
+                : ((st && !st->friendlyName.isEmpty()) ? st->friendlyName : tail);
+    out.stateText = st ? st->state : "unknown";
+
+    String defIcon, defCol;
+    ConfigStore::domainDefaults(out.domain, defIcon, defCol);
+    String colHex = ConfigStore::colorNameToHex(tc.color.isEmpty() ? defCol : tc.color);
+    out.accent = DashboardUI::parseHex16(colHex.c_str(), DashboardUI::COL_CYAN);
+
+    String effCard = HAClient::resolveCardType(tc);
+
+    if (out.domain == "cover" || effCard == "cover") {
+        out.kind = ControlKind::COVER;
+        out.primaryLabel = "Position";
+        out.primaryMin = 0.0f;
+        out.primaryMax = 100.0f;
+        out.primaryStep = 5.0f;
+        out.primaryUnit = "%";
+        if (st && st->hasCurrentPos) {
+            out.primaryVal = (float)constrain(st->currentPos, 0, 100);
+            out.active = (st->currentPos > 0);
+        } else {
+            out.active = (st && (st->state == "open" || st->state == "opening"));
+            out.primaryVal = out.active ? 100.0f : 0.0f;
+        }
+        if (st && st->hasTiltPos) {
+            out.hasSecondary = true;
+            out.secondaryLabel = "Tilt";
+            out.secondaryMin = 0.0f;
+            out.secondaryMax = 100.0f;
+            out.secondaryVal = (float)constrain(st->currentTiltPos, 0, 100);
+            out.secondaryUnit = "%";
+        }
+        return true;
+    }
+
+    if (out.domain == "climate" || effCard == "climate") {
+        out.kind = ControlKind::CLIMATE;
+        out.primaryLabel = "Target";
+        out.primaryMin = (st && st->minTemp > 0.0f) ? st->minTemp : 16.0f;
+        out.primaryMax = (st && st->maxTemp > out.primaryMin) ? st->maxTemp : 30.0f;
+        out.primaryStep = (st && st->tempStep > 0.0f) ? st->tempStep : 0.5f;
+        out.primaryUnit = "C";
+        out.primaryVal = (st && st->hasTargetTemp) ? st->targetTemp : 21.0f;
+        out.primaryVal = constrain(out.primaryVal, out.primaryMin, out.primaryMax);
+        out.active = (st && st->state != "off" && st->state != "unavailable" && st->state != "unknown");
+        out.activeHvacMode = st ? st->state : "off";
+
+        if (out.activeHvacMode == "cool")            out.accent = DashboardUI::COL_CYAN;
+        else if (out.activeHvacMode == "heat")       out.accent = DashboardUI::COL_WARN;
+        else if (out.activeHvacMode == "heat_cool" || out.activeHvacMode == "auto") out.accent = DashboardUI::COL_OK;
+        else if (out.activeHvacMode == "dry")        out.accent = DashboardUI::COL_PURPLE;
+
+        if (st) {
+            out.hasCurrentTemp = st->hasCurrentTemp;
+            out.currentTemp = st->currentTemp;
+            out.hasHumidity = st->hasHumidity;
+            out.currentHumidity = st->currentHumidity;
+            out.hvacModes = st->hvacModes;
+            out.fanMode = st->fanMode;
+            out.fanModes = st->fanModes;
+            out.swingMode = st->swingMode;
+            out.swingModes = st->swingModes;
+        }
+        if (out.hvacModes.empty()) {
+            out.hvacModes = {"off", "cool", "heat", "auto", "dry", "fan_only"};
+        }
+        return true;
+    }
+
+    // Light / Fan / Media Player / Number Slider
+    out.kind = ControlKind::SLIDER;
+    if (out.domain == "light") {
+        out.primaryLabel = "Brightness";
+        out.primaryMin = 0.0f;
+        out.primaryMax = 100.0f;
+        out.primaryStep = 5.0f;
+        out.primaryUnit = "%";
+        out.active = (st && st->state == "on");
+        out.primaryVal = (out.active && st && st->hasBrightness)
+                             ? roundf((st->brightness / 255.0f) * 100.0f)
+                             : (out.active ? 100.0f : 0.0f);
+        if (st && st->hasColorTemp) {
+            out.hasSecondary = true;
+            out.secondaryLabel = "Color Temp";
+            out.secondaryMin = (float)st->minColorTempKelvin;
+            out.secondaryMax = (float)st->maxColorTempKelvin;
+            out.secondaryVal = (float)st->colorTempKelvin;
+            out.secondaryUnit = "K";
+        }
+        return true;
+    }
+    if (out.domain == "fan") {
+        out.primaryLabel = "Fan Speed";
+        out.primaryMin = 0.0f;
+        out.primaryMax = 100.0f;
+        out.primaryStep = 10.0f;
+        out.primaryUnit = "%";
+        out.active = (st && st->state == "on");
+        out.primaryVal = (out.active && st && st->hasPercentage) ? (float)st->percentage : (out.active ? 100.0f : 0.0f);
+        return true;
+    }
+    if (out.domain == "media_player") {
+        out.primaryLabel = "Volume";
+        out.primaryMin = 0.0f;
+        out.primaryMax = 100.0f;
+        out.primaryStep = 5.0f;
+        out.primaryUnit = "%";
+        out.active = (st && st->state == "playing");
+        out.primaryVal = (st && st->hasVolume) ? roundf(st->volumeLevel * 100.0f) : 50.0f;
+        return true;
+    }
+    if (out.domain == "number" || out.domain == "input_number") {
+        out.primaryLabel = "Value";
+        out.primaryMin = (st && st->hasMinMax) ? st->minVal : 0.0f;
+        out.primaryMax = (st && st->hasMinMax && st->maxVal > st->minVal) ? st->maxVal : 100.0f;
+        out.primaryStep = (st && st->hasMinMax && st->stepVal > 0.0f) ? st->stepVal : 1.0f;
+        out.primaryUnit = st ? st->unit : "";
+        out.primaryVal = st ? st->state.toFloat() : out.primaryMin;
+        out.primaryVal = constrain(out.primaryVal, out.primaryMin, out.primaryMax);
+        out.active = (out.primaryVal > out.primaryMin);
+        return true;
+    }
+    return false;
+}
+
+static void openEntityControl(int slot) {
+    if (!buildEntityControlData(slot, ctrlData)) return;
+    draggingSlider = false;
+    draggingSecondary = false;
+    ui.drawEntityControl(ctrlData);
+    ui.setToast("Slide or tap controls | Top-right 'Config' edits tile",
+                DashboardUI::COL_CYAN, getWebUrl().c_str());
+}
+
+static void commitControlSlider(bool secondary) {
+    if (ctrlData.entityId.isEmpty()) return;
+    if (!secondary) {
+        if (ctrlData.kind == ControlKind::COVER) {
+            int pos = constrain((int)roundf(ctrlData.primaryVal), 0, 100);
+            ha.setCoverPosition(ctrlData.entityId, pos);
+            char m[48];
+            snprintf(m, sizeof(m), "%s -> %d%%", ConfigStore::sanitizeAscii(ctrlData.title, 20).c_str(), pos);
+            ui.setToast(m, DashboardUI::COL_OK, getWebUrl().c_str());
+        } else if (ctrlData.kind == ControlKind::CLIMATE) {
+            float t = roundf(ctrlData.primaryVal / ctrlData.primaryStep) * ctrlData.primaryStep;
+            ctrlData.primaryVal = constrain(t, ctrlData.primaryMin, ctrlData.primaryMax);
+            ha.setClimateTemperature(ctrlData.entityId, ctrlData.primaryVal);
+            char m[48];
+            snprintf(m, sizeof(m), "%s -> %.1fC", ConfigStore::sanitizeAscii(ctrlData.title, 20).c_str(), ctrlData.primaryVal);
+            ui.setToast(m, DashboardUI::COL_OK, getWebUrl().c_str());
+        } else if (ctrlData.domain == "light") {
+            int pct = constrain((int)roundf(ctrlData.primaryVal), 0, 100);
+            ha.setLightBrightnessPct(ctrlData.entityId, pct);
+            char m[48];
+            snprintf(m, sizeof(m), "%s -> %d%%", ConfigStore::sanitizeAscii(ctrlData.title, 20).c_str(), pct);
+            ui.setToast(m, DashboardUI::COL_WARN, getWebUrl().c_str());
+        } else if (ctrlData.domain == "fan") {
+            int pct = constrain((int)roundf(ctrlData.primaryVal), 0, 100);
+            ha.setFanPercentage(ctrlData.entityId, pct);
+            char m[48];
+            snprintf(m, sizeof(m), "%s -> %d%%", ConfigStore::sanitizeAscii(ctrlData.title, 20).c_str(), pct);
+            ui.setToast(m, DashboardUI::COL_CYAN, getWebUrl().c_str());
+        } else if (ctrlData.domain == "media_player") {
+            int pct = constrain((int)roundf(ctrlData.primaryVal), 0, 100);
+            ha.setMediaVolume(ctrlData.entityId, pct / 100.0f);
+            char m[48];
+            snprintf(m, sizeof(m), "Volume -> %d%%", pct);
+            ui.setToast(m, DashboardUI::COL_CYAN, getWebUrl().c_str());
+        } else if (ctrlData.domain == "number" || ctrlData.domain == "input_number") {
+            float v = roundf(ctrlData.primaryVal / ctrlData.primaryStep) * ctrlData.primaryStep;
+            ha.setNumberValue(ctrlData.entityId, v);
+            char m[48];
+            snprintf(m, sizeof(m), "%s -> %.1f", ConfigStore::sanitizeAscii(ctrlData.title, 20).c_str(), v);
+            ui.setToast(m, DashboardUI::COL_CYAN, getWebUrl().c_str());
+        }
+    } else if (ctrlData.hasSecondary) {
+        if (ctrlData.kind == ControlKind::COVER) {
+            int tilt = constrain((int)roundf(ctrlData.secondaryVal), 0, 100);
+            ha.setCoverTiltPosition(ctrlData.entityId, tilt);
+            char m[48];
+            snprintf(m, sizeof(m), "Tilt -> %d%%", tilt);
+            ui.setToast(m, DashboardUI::COL_OK, getWebUrl().c_str());
+        } else if (ctrlData.domain == "light") {
+            int k = constrain((int)roundf(ctrlData.secondaryVal), (int)ctrlData.secondaryMin, (int)ctrlData.secondaryMax);
+            ha.setLightColorTempKelvin(ctrlData.entityId, k);
+            char m[48];
+            snprintf(m, sizeof(m), "Color Temp -> %dK", k);
+            ui.setToast(m, DashboardUI::COL_WARN, getWebUrl().c_str());
+        }
+    }
+}
+
+static void rebuildTileConfigEntities() {
+    std::vector<TileConfigEntityItem> matches;
+    for (const auto &kv : ha.states()) {
+        const HAEntityState &st = kv.second;
+        if (st.state == "unavailable" || st.state == "unknown") continue;
+        int dot = st.entityId.indexOf('.');
+        String dom = (dot > 0) ? st.entityId.substring(0, dot) : "";
+        if (tcfgData.domainFilter != "all") {
+            if (tcfgData.domainFilter == "switch") {
+                if (dom != "switch" && dom != "input_boolean" && dom != "scene" && dom != "script" && dom != "fan") continue;
+            } else if (tcfgData.domainFilter == "sensor") {
+                if (dom != "sensor" && dom != "binary_sensor" && dom != "weather" && dom != "number" && dom != "input_number") continue;
+            } else if (dom != tcfgData.domainFilter) {
+                continue;
+            }
+        }
+        TileConfigEntityItem item;
+        item.entityId = st.entityId;
+        item.friendlyName = st.friendlyName.isEmpty() ? st.entityId : st.friendlyName;
+        item.state = st.state;
+        matches.push_back(std::move(item));
+    }
+
+    tcfgData.totalMatches = (int)matches.size();
+    int totalPages = max(1, (tcfgData.totalMatches + 4) / 5);
+    if (tcfgData.listPage < 0) tcfgData.listPage = 0;
+    if (tcfgData.listPage >= totalPages) tcfgData.listPage = totalPages - 1;
+
+    tcfgData.visibleEntities.clear();
+    int startIdx = tcfgData.listPage * 5;
+    for (int i = startIdx; i < tcfgData.totalMatches && i < startIdx + 5; i++) {
+        tcfgData.visibleEntities.push_back(matches[i]);
+    }
+}
+
+static void openTileConfigurator(int slot) {
+    if (slot < 0 || slot >= DashboardUI::TILE_COUNT) return;
+    ConfigStore::ensureValidPages(cfg);
+    if (currentPage < 0 || currentPage >= (int)cfg.pages.size()) currentPage = 0;
+
+    tcfgData = TileConfigViewData{};
+    tcfgData.slot = (int8_t)slot;
+    const auto &tiles = cfg.pages[currentPage].tiles;
+    if (slot < (int)tiles.size()) {
+        tcfgData.tile = tiles[slot];
+    } else {
+        tcfgData.tile = TileConfig{};
+        tcfgData.tile.icon = "light";
+        tcfgData.tile.color = "FD20";
+        tcfgData.tile.cardType = "auto";
+    }
+    tcfgData.domainFilter = "all";
+    tcfgData.listPage = 0;
+    rebuildTileConfigEntities();
+    ui.drawTileConfig(tcfgData);
+    ui.setToast("Pick an entity, card type, icon & color, then tap Save",
+                DashboardUI::COL_CYAN, getWebUrl().c_str());
+}
+
 static void refreshEntityOnScreen(const String &entityId) {
-    if (ui.currentView() != ScreenView::DASHBOARD || cfg.haToken.isEmpty()) return;
+    if (cfg.haToken.isEmpty()) return;
+
+    // Live-update open Entity Control popup if not actively dragging slider
+    if (ui.currentView() == ScreenView::ENTITY_CONTROL && !draggingSlider && ctrlData.entityId == entityId) {
+        if (buildEntityControlData(ctrlData.slot, ctrlData)) {
+            ui.drawEntityControl(ctrlData);
+        }
+        return;
+    }
+
+    if (ui.currentView() != ScreenView::DASHBOARD) return;
     if (currentPage < 0 || currentPage >= (int)cfg.pages.size()) return;
 
     const auto &tiles = cfg.pages[currentPage].tiles;
@@ -432,11 +720,19 @@ static void applyKeyboardSave() {
                         DashboardUI::COL_OK, getWebUrl().c_str());
             break;
 
+        case KbTarget::TILE_LABEL:
+            tcfgData.tile.label = val.substring(0, 20);
+            break;
+
         default:
             break;
     }
 
     kbTarget = KbTarget::NONE;
+    if (kbReturnView == ScreenView::TILE_CONFIG) {
+        ui.drawTileConfig(tcfgData);
+        return;
+    }
     SettingsViewData d = buildSettingsData();
     switch (kbReturnView) {
         case ScreenView::SETTINGS_WIFI: ui.drawSettingsWifi(d, wifiScanList, false); break;
@@ -517,8 +813,21 @@ static void handleTouch(int16_t x, int16_t y) {
             }
             break;
         }
-        case HitArea::TILE:
+        case HitArea::TILE: {
+            if (currentPage >= 0 && currentPage < (int)cfg.pages.size() &&
+                hit.index >= 0 && hit.index < (int)cfg.pages[currentPage].tiles.size()) {
+                const TileConfig &tc = cfg.pages[currentPage].tiles[hit.index];
+                String effCard = HAClient::resolveCardType(tc);
+                if (effCard == "cover" || effCard == "climate" || effCard == "slider") {
+                    openEntityControl(hit.index);
+                    break;
+                }
+            }
             handleTileTap(currentPage, hit.index);
+            break;
+        }
+        case HitArea::TILE_EMPTY:
+            openTileConfigurator(hit.index);
             break;
 
         case HitArea::SETUP_TAP:
@@ -724,6 +1033,10 @@ static void handleTouch(int16_t x, int16_t y) {
             break;
         case HitArea::KB_CANCEL: {
             kbTarget = KbTarget::NONE;
+            if (kbReturnView == ScreenView::TILE_CONFIG) {
+                ui.drawTileConfig(tcfgData);
+                break;
+            }
             SettingsViewData d = buildSettingsData();
             switch (kbReturnView) {
                 case ScreenView::SETTINGS_WIFI: ui.drawSettingsWifi(d, wifiScanList, false); break;
@@ -736,6 +1049,227 @@ static void handleTouch(int16_t x, int16_t y) {
         case HitArea::KB_SAVE:
             applyKeyboardSave();
             break;
+
+        // --- Interactive Entity Control Modal (MotionBlinds / Airco / Slider) ---
+        case HitArea::CTRL_CLOSE:
+            draggingSlider = false;
+            refreshFullScreen(true);
+            break;
+
+        case HitArea::CTRL_OPEN_CONFIG:
+            draggingSlider = false;
+            openTileConfigurator(ctrlData.slot);
+            break;
+
+        case HitArea::CTRL_SLIDER1: {
+            draggingSlider = true;
+            draggingSecondary = false;
+            float val = ctrlData.primaryMin + hit.sliderFrac * (ctrlData.primaryMax - ctrlData.primaryMin);
+            if (ctrlData.primaryStep > 0.0f) {
+                val = roundf(val / ctrlData.primaryStep) * ctrlData.primaryStep;
+            }
+            ctrlData.primaryVal = constrain(val, ctrlData.primaryMin, ctrlData.primaryMax);
+            ui.redrawControlSliderOnly(ctrlData, false);
+            break;
+        }
+        case HitArea::CTRL_SLIDER2: {
+            if (ctrlData.hasSecondary) {
+                draggingSlider = true;
+                draggingSecondary = true;
+                float val = ctrlData.secondaryMin + hit.sliderFrac * (ctrlData.secondaryMax - ctrlData.secondaryMin);
+                ctrlData.secondaryVal = constrain(roundf(val), ctrlData.secondaryMin, ctrlData.secondaryMax);
+                ui.redrawControlSliderOnly(ctrlData, true);
+            }
+            break;
+        }
+        case HitArea::CTRL_DEC:
+        case HitArea::CTRL_INC: {
+            float delta = (hit.area == HitArea::CTRL_INC) ? ctrlData.primaryStep : -ctrlData.primaryStep;
+            ctrlData.primaryVal = constrain(ctrlData.primaryVal + delta, ctrlData.primaryMin, ctrlData.primaryMax);
+            ui.redrawControlSliderOnly(ctrlData, false);
+            commitControlSlider(false);
+            break;
+        }
+        case HitArea::CTRL_BTN_A:
+            if (ctrlData.kind == ControlKind::COVER) {
+                ctrlData.primaryVal = 100.0f;
+                ctrlData.active = true;
+                ha.callServiceSimple("cover", "open_cover", ctrlData.entityId);
+                ui.redrawControlSliderOnly(ctrlData, false);
+                ui.setToast("Opening blinds...", DashboardUI::COL_OK, getWebUrl().c_str());
+            } else if (ctrlData.domain == "media_player") {
+                ha.callServiceSimple("media_player", "media_previous_track", ctrlData.entityId);
+                ui.setToast("Previous track", DashboardUI::COL_CYAN, getWebUrl().c_str());
+            } else if (ctrlData.domain == "light" || ctrlData.domain == "fan") {
+                ha.callServiceSimple(ctrlData.domain, ctrlData.active ? "turn_off" : "turn_on", ctrlData.entityId);
+                ctrlData.active = !ctrlData.active;
+                ui.drawEntityControl(ctrlData);
+            }
+            break;
+
+        case HitArea::CTRL_BTN_B:
+            if (ctrlData.kind == ControlKind::COVER) {
+                ha.callServiceSimple("cover", "stop_cover", ctrlData.entityId);
+                ui.setToast("Stopped blinds", DashboardUI::COL_WARN, getWebUrl().c_str());
+            } else if (ctrlData.domain == "media_player") {
+                ha.callServiceSimple("media_player", "media_play_pause", ctrlData.entityId);
+                ui.setToast("Play / Pause", DashboardUI::COL_CYAN, getWebUrl().c_str());
+            }
+            break;
+
+        case HitArea::CTRL_BTN_C:
+            if (ctrlData.kind == ControlKind::COVER) {
+                ctrlData.primaryVal = 0.0f;
+                ctrlData.active = false;
+                ha.callServiceSimple("cover", "close_cover", ctrlData.entityId);
+                ui.redrawControlSliderOnly(ctrlData, false);
+                ui.setToast("Closing blinds...", DashboardUI::COL_WARN, getWebUrl().c_str());
+            } else if (ctrlData.domain == "media_player") {
+                ha.callServiceSimple("media_player", "media_next_track", ctrlData.entityId);
+                ui.setToast("Next track", DashboardUI::COL_CYAN, getWebUrl().c_str());
+            }
+            break;
+
+        case HitArea::CTRL_HVAC_MODE:
+            if (hit.index >= 0 && hit.index < (int8_t)ctrlData.hvacModes.size()) {
+                String mode = ctrlData.hvacModes[hit.index];
+                ctrlData.activeHvacMode = mode;
+                ctrlData.stateText = mode;
+                ctrlData.active = (mode != "off");
+                ha.setClimateHvacMode(ctrlData.entityId, mode);
+                ui.drawEntityControl(ctrlData);
+                ui.setToast(("HVAC Mode -> " + mode).c_str(), DashboardUI::COL_OK, getWebUrl().c_str());
+            }
+            break;
+
+        case HitArea::CTRL_FAN_CYCLE:
+            if (!ctrlData.fanModes.empty()) {
+                int idx = 0;
+                for (size_t i = 0; i < ctrlData.fanModes.size(); i++) {
+                    if (ctrlData.fanModes[i] == ctrlData.fanMode) { idx = (int)i; break; }
+                }
+                idx = (idx + 1) % (int)ctrlData.fanModes.size();
+                ctrlData.fanMode = ctrlData.fanModes[idx];
+                ha.setClimateFanMode(ctrlData.entityId, ctrlData.fanMode);
+                ui.drawEntityControl(ctrlData);
+                ui.setToast(("Fan Mode -> " + ctrlData.fanMode).c_str(), DashboardUI::COL_CYAN, getWebUrl().c_str());
+            }
+            break;
+
+        case HitArea::CTRL_SWING_CYCLE:
+            if (!ctrlData.swingModes.empty()) {
+                int idx = 0;
+                for (size_t i = 0; i < ctrlData.swingModes.size(); i++) {
+                    if (ctrlData.swingModes[i] == ctrlData.swingMode) { idx = (int)i; break; }
+                }
+                idx = (idx + 1) % (int)ctrlData.swingModes.size();
+                ctrlData.swingMode = ctrlData.swingModes[idx];
+                ha.setClimateSwingMode(ctrlData.entityId, ctrlData.swingMode);
+                ui.drawEntityControl(ctrlData);
+                ui.setToast(("Swing Mode -> " + ctrlData.swingMode).c_str(), DashboardUI::COL_WARN, getWebUrl().c_str());
+            }
+            break;
+
+        // --- On-Screen Tile Configurator ---
+        case HitArea::TCFG_CLOSE:
+            refreshFullScreen(true);
+            break;
+
+        case HitArea::TCFG_EDIT_LABEL:
+            kbTarget = KbTarget::TILE_LABEL;
+            kbReturnView = ScreenView::TILE_CONFIG;
+            ui.openKeyboard("Custom Tile Label (blank=auto)", tcfgData.tile.label, false);
+            break;
+
+        case HitArea::TCFG_CYCLE_CARD: {
+            int n = (int)(sizeof(CARD_TYPE_LIST) / sizeof(CARD_TYPE_LIST[0]));
+            int idx = 0;
+            for (int i = 0; i < n; i++) {
+                if (tcfgData.tile.cardType == CARD_TYPE_LIST[i]) { idx = i; break; }
+            }
+            tcfgData.tile.cardType = CARD_TYPE_LIST[(idx + 1) % n];
+            ui.drawTileConfig(tcfgData);
+            break;
+        }
+        case HitArea::TCFG_CYCLE_ICON: {
+            int n = (int)(sizeof(ICON_LIST) / sizeof(ICON_LIST[0]));
+            int idx = 0;
+            for (int i = 0; i < n; i++) {
+                if (tcfgData.tile.icon == ICON_LIST[i]) { idx = i; break; }
+            }
+            tcfgData.tile.icon = ICON_LIST[(idx + 1) % n];
+            ui.drawTileConfig(tcfgData);
+            break;
+        }
+        case HitArea::TCFG_PICK_COLOR:
+            if (hit.index >= 0 && hit.index < 7) {
+                tcfgData.tile.color = SWATCH_HEX_LIST[hit.index];
+                ui.drawTileConfig(tcfgData);
+            }
+            break;
+
+        case HitArea::TCFG_FILTER:
+            if (hit.index >= 0 && hit.index < 6) {
+                tcfgData.domainFilter = TCFG_FILTERS[hit.index];
+                tcfgData.listPage = 0;
+                rebuildTileConfigEntities();
+                ui.drawTileConfig(tcfgData);
+            }
+            break;
+
+        case HitArea::TCFG_PICK_ENTITY:
+            if (hit.index >= 0 && hit.index < (int8_t)tcfgData.visibleEntities.size()) {
+                const auto &ent = tcfgData.visibleEntities[hit.index];
+                tcfgData.tile.entityId = ent.entityId;
+                int dot = ent.entityId.indexOf('.');
+                String dom = (dot > 0) ? ent.entityId.substring(0, dot) : "home";
+                ConfigStore::domainDefaults(dom, tcfgData.tile.icon, tcfgData.tile.color);
+                tcfgData.tile.label = ConfigStore::sanitizeAscii(ent.friendlyName, 18);
+                tcfgData.tile.cardType = "auto";
+                ui.drawTileConfig(tcfgData);
+            }
+            break;
+
+        case HitArea::TCFG_PAGE_PREV:
+            if (tcfgData.listPage > 0) {
+                tcfgData.listPage--;
+                rebuildTileConfigEntities();
+                ui.drawTileConfig(tcfgData);
+            }
+            break;
+
+        case HitArea::TCFG_PAGE_NEXT: {
+            int totalPages = max(1, (tcfgData.totalMatches + 4) / 5);
+            if (tcfgData.listPage + 1 < totalPages) {
+                tcfgData.listPage++;
+                rebuildTileConfigEntities();
+                ui.drawTileConfig(tcfgData);
+            }
+            break;
+        }
+        case HitArea::TCFG_CLEAR:
+            tcfgData.tile = TileConfig{};
+            tcfgData.tile.icon = "light";
+            tcfgData.tile.color = "FD20";
+            tcfgData.tile.cardType = "auto";
+            ui.drawTileConfig(tcfgData);
+            break;
+
+        case HitArea::TCFG_SAVE: {
+            ConfigStore::ensureValidPages(cfg);
+            if (currentPage >= 0 && currentPage < (int)cfg.pages.size() &&
+                tcfgData.slot >= 0 && tcfgData.slot < DashboardUI::TILE_COUNT) {
+                auto &tiles = cfg.pages[currentPage].tiles;
+                while ((int)tiles.size() <= tcfgData.slot) {
+                    tiles.push_back(TileConfig{});
+                }
+                tiles[tcfgData.slot] = tcfgData.tile;
+                ConfigStore::save(cfg);
+            }
+            refreshFullScreen(true);
+            ui.setToast("Tile saved!", DashboardUI::COL_OK, getWebUrl().c_str());
+            break;
+        }
 
         // --- Full-screen 112 Emergency Acknowledge / Dismiss ---
         case HitArea::EMERGENCY_DISMISS: {
@@ -1031,16 +1565,95 @@ void loop() {
         }
     }
 
-    // Capacitive touch polling with clean edge debounce
+    // Capacitive touch polling with:
+    //  - smooth continuous slider dragging in ENTITY_CONTROL
+    //  - short tap vs 480ms long-press on Dashboard tiles (hold -> dimmer/slider or tile config)
+    static unsigned long pressStartMs = 0;
+    static int16_t pressX = 0, pressY = 0;
+    static bool longPressFired = false;
+    static bool deferredDashboardTile = false;
+
     TouchPoint pt = hw.readTouch();
     if (pt.touched) {
-        if (!wasPressed && (millis() - lastTapMs >= 200)) {
+        lastActivityMs = millis();
+        if (!wasPressed) {
             wasPressed = true;
-            lastTapMs = millis();
-            handleTouch(pt.x, pt.y);
+            pressStartMs = millis();
+            pressX = pt.x;
+            pressY = pt.y;
+            longPressFired = false;
+            deferredDashboardTile = false;
+
+            if (screenDimmed) {
+                screenDimmed = false;
+                hw.setBrightness(cfg.brightness);
+                ui.setToast("Screen awake", DashboardUI::COL_CYAN, getWebUrl().c_str());
+                longPressFired = true; // consume wake touch
+            } else if (ui.currentView() == ScreenView::DASHBOARD) {
+                HitResult h = ui.hitTest(pt.x, pt.y);
+                if (h.area == HitArea::TILE) {
+                    // Defer action until release (short tap) or 480ms hold (long press)
+                    deferredDashboardTile = true;
+                } else if (millis() - lastTapMs >= 180) {
+                    lastTapMs = millis();
+                    handleTouch(pt.x, pt.y);
+                }
+            } else if (millis() - lastTapMs >= 140) {
+                lastTapMs = millis();
+                handleTouch(pt.x, pt.y);
+            }
+        } else {
+            // Touch held down
+            if (draggingSlider && ui.currentView() == ScreenView::ENTITY_CONTROL &&
+                millis() - lastDragDrawMs >= 35) {
+                lastDragDrawMs = millis();
+                float frac = constrain((float)(pt.x - 44) / 712.0f, 0.0f, 1.0f);
+                if (!draggingSecondary) {
+                    float val = ctrlData.primaryMin + frac * (ctrlData.primaryMax - ctrlData.primaryMin);
+                    if (ctrlData.primaryStep > 0.0f) {
+                        val = roundf(val / ctrlData.primaryStep) * ctrlData.primaryStep;
+                    }
+                    ctrlData.primaryVal = constrain(val, ctrlData.primaryMin, ctrlData.primaryMax);
+                    ui.redrawControlSliderOnly(ctrlData, false);
+                } else if (ctrlData.hasSecondary) {
+                    float val = ctrlData.secondaryMin + frac * (ctrlData.secondaryMax - ctrlData.secondaryMin);
+                    ctrlData.secondaryVal = constrain(roundf(val), ctrlData.secondaryMin, ctrlData.secondaryMax);
+                    ui.redrawControlSliderOnly(ctrlData, true);
+                }
+            } else if (deferredDashboardTile && !longPressFired && (millis() - pressStartMs >= 480)) {
+                longPressFired = true;
+                deferredDashboardTile = false;
+                HitResult h = ui.hitTest(pressX, pressY);
+                if (h.area == HitArea::TILE && currentPage >= 0 && currentPage < (int)cfg.pages.size() &&
+                    h.index >= 0 && h.index < (int)cfg.pages[currentPage].tiles.size()) {
+                    const TileConfig &tc = cfg.pages[currentPage].tiles[h.index];
+                    int dot = tc.entityId.indexOf('.');
+                    String dom = (dot > 0) ? tc.entityId.substring(0, dot) : "";
+                    String eff = HAClient::resolveCardType(tc);
+                    // Hold on a toggle light/fan/media opens its Slider Modal; hold on anything else opens Tile Config!
+                    if (eff == "toggle" && (dom == "light" || dom == "fan" || dom == "media_player")) {
+                        openEntityControl(h.index);
+                    } else {
+                        openTileConfigurator(h.index);
+                    }
+                }
+            }
         }
     } else {
+        if (wasPressed) {
+            if (draggingSlider) {
+                bool sec = draggingSecondary;
+                draggingSlider = false;
+                draggingSecondary = false;
+                commitControlSlider(sec);
+            } else if (deferredDashboardTile && !longPressFired) {
+                deferredDashboardTile = false;
+                lastTapMs = millis();
+                handleTouch(pressX, pressY);
+            }
+        }
         wasPressed = false;
+        deferredDashboardTile = false;
     }
 
     delay(8);

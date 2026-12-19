@@ -11,6 +11,24 @@ void HAClient::setCallbacks(StatusCallback onStatus,
     _onEntityChanged = onEntityChanged;
 }
 
+const HAEntityState *HAClient::findEntity(const String &entityId) const {
+    auto it = _states.find(entityId);
+    return (it != _states.end()) ? &it->second : nullptr;
+}
+
+String HAClient::resolveCardType(const TileConfig &tc) {
+    if (!tc.cardType.isEmpty() && tc.cardType != "auto") {
+        return tc.cardType;
+    }
+    int dot = tc.entityId.indexOf('.');
+    String domain = (dot > 0) ? tc.entityId.substring(0, dot) : "";
+    if (domain == "cover") return "cover";
+    if (domain == "climate") return "climate";
+    if (domain == "number" || domain == "input_number") return "slider";
+    if (domain == "sensor" || domain == "binary_sensor" || domain == "weather") return "sensor";
+    return "toggle";
+}
+
 void HAClient::setStatus(bool connected, const char *msg) {
     _authenticated = connected;
     _statusMsg = msg ? msg : "";
@@ -29,7 +47,6 @@ void HAClient::clearFragments() {
 }
 
 bool HAClient::appendFragment(const uint8_t *data, size_t len) {
-    // Hard safety cap at 3 MB in PSRAM
     if (_fragLen + len + 1 > 3 * 1024 * 1024) {
         Serial.println("[ha] Fragment buffer exceeded 3MB cap, dropping");
         clearFragments();
@@ -146,6 +163,41 @@ void HAClient::loop() {
     }
 }
 
+void HAClient::addEntityFilter(JsonObject obj) const {
+    obj["entity_id"] = true;
+    obj["state"] = true;
+    JsonObject a = obj["attributes"].to<JsonObject>();
+    a["friendly_name"] = true;
+    a["unit_of_measurement"] = true;
+    a["device_class"] = true;
+    // Light
+    a["brightness"] = true;
+    a["color_temp_kelvin"] = true;
+    a["min_color_temp_kelvin"] = true;
+    a["max_color_temp_kelvin"] = true;
+    // Climate (airco/thermostat)
+    a["current_temperature"] = true;
+    a["temperature"] = true;
+    a["min_temp"] = true;
+    a["max_temp"] = true;
+    a["target_temp_step"] = true;
+    a["current_humidity"] = true;
+    a["hvac_modes"] = true;
+    a["fan_mode"] = true;
+    a["fan_modes"] = true;
+    a["swing_mode"] = true;
+    a["swing_modes"] = true;
+    // Cover (MotionBlinds)
+    a["current_position"] = true;
+    a["current_tilt_position"] = true;
+    // Fan / Media / Number
+    a["percentage"] = true;
+    a["volume_level"] = true;
+    a["min"] = true;
+    a["max"] = true;
+    a["step"] = true;
+}
+
 bool HAClient::fetchStatesHttp() {
     String url = _haUrl;
     while (url.endsWith("/")) url.remove(url.length() - 1);
@@ -170,7 +222,6 @@ bool HAClient::fetchStatesHttp() {
         return false;
     }
 
-    // HTTP/1.0 avoids Transfer-Encoding: chunked so ArduinoJson can stream cleanly
     http.useHTTP10(true);
     http.setTimeout(15000);
     http.addHeader("Authorization", "Bearer " + _haToken);
@@ -191,15 +242,7 @@ bool HAClient::fetchStatesHttp() {
     }
 
     JsonDocument filter;
-    filter["entity_id"] = true;
-    filter["state"] = true;
-    filter["attributes"]["friendly_name"] = true;
-    filter["attributes"]["unit_of_measurement"] = true;
-    filter["attributes"]["device_class"] = true;
-    filter["attributes"]["brightness"] = true;
-    filter["attributes"]["current_temperature"] = true;
-    filter["attributes"]["temperature"] = true;
-    filter["attributes"]["current_position"] = true;
+    addEntityFilter(filter.to<JsonObject>());
 
     _states.clear();
     SpiRamAllocator alloc;
@@ -263,9 +306,7 @@ void HAClient::handleWsEvent(WStype_t type, uint8_t *payload, size_t length) {
             break;
 
         case WStype_FRAGMENT:
-            if (_fragBuf) {
-                appendFragment(payload, length);
-            }
+            if (_fragBuf) appendFragment(payload, length);
             break;
 
         case WStype_FRAGMENT_FIN:
@@ -286,6 +327,16 @@ void HAClient::handleWsEvent(WStype_t type, uint8_t *payload, size_t length) {
     }
 }
 
+static void parseStringList(JsonArrayConst arr, std::vector<String> &out, size_t maxItems = 8) {
+    out.clear();
+    if (arr.isNull()) return;
+    for (JsonVariantConst v : arr) {
+        if (out.size() >= maxItems) break;
+        const char *s = v.as<const char *>();
+        if (s && *s) out.push_back(String(s));
+    }
+}
+
 void HAClient::parseEntityObject(JsonObjectConst obj, HAEntityState &st) const {
     st.entityId = obj["entity_id"] | "";
     st.state    = obj["state"]     | "unknown";
@@ -296,10 +347,23 @@ void HAClient::parseEntityObject(JsonObjectConst obj, HAEntityState &st) const {
         st.unit         = attrs["unit_of_measurement"] | "";
         st.deviceClass  = attrs["device_class"] | "";
 
+        // Light
         if (attrs["brightness"].is<int>() || attrs["brightness"].is<float>()) {
             st.hasBrightness = true;
             st.brightness = (int)roundf(attrs["brightness"].as<float>());
         }
+        if (attrs["color_temp_kelvin"].is<int>() || attrs["color_temp_kelvin"].is<float>()) {
+            st.hasColorTemp = true;
+            st.colorTempKelvin = (int)roundf(attrs["color_temp_kelvin"].as<float>());
+        }
+        if (attrs["min_color_temp_kelvin"].is<int>()) {
+            st.minColorTempKelvin = attrs["min_color_temp_kelvin"].as<int>();
+        }
+        if (attrs["max_color_temp_kelvin"].is<int>()) {
+            st.maxColorTempKelvin = attrs["max_color_temp_kelvin"].as<int>();
+        }
+
+        // Climate (Airco / Thermostat)
         if (attrs["current_temperature"].is<float>() || attrs["current_temperature"].is<int>()) {
             st.hasCurrentTemp = true;
             st.currentTemp = attrs["current_temperature"].as<float>();
@@ -308,45 +372,66 @@ void HAClient::parseEntityObject(JsonObjectConst obj, HAEntityState &st) const {
             st.hasTargetTemp = true;
             st.targetTemp = attrs["temperature"].as<float>();
         }
+        if (attrs["min_temp"].is<float>() || attrs["min_temp"].is<int>()) {
+            st.minTemp = attrs["min_temp"].as<float>();
+        }
+        if (attrs["max_temp"].is<float>() || attrs["max_temp"].is<int>()) {
+            st.maxTemp = attrs["max_temp"].as<float>();
+        }
+        if (attrs["target_temp_step"].is<float>() || attrs["target_temp_step"].is<int>()) {
+            float ts = attrs["target_temp_step"].as<float>();
+            if (ts >= 0.1f && ts <= 5.0f) st.tempStep = ts;
+        }
+        if (attrs["current_humidity"].is<float>() || attrs["current_humidity"].is<int>()) {
+            st.hasHumidity = true;
+            st.currentHumidity = attrs["current_humidity"].as<float>();
+        }
+        st.fanMode   = attrs["fan_mode"]   | "";
+        st.swingMode = attrs["swing_mode"] | "";
+        parseStringList(attrs["hvac_modes"].as<JsonArrayConst>(), st.hvacModes, 7);
+        parseStringList(attrs["fan_modes"].as<JsonArrayConst>(), st.fanModes, 8);
+        parseStringList(attrs["swing_modes"].as<JsonArrayConst>(), st.swingModes, 8);
+
+        // Cover (MotionBlinds)
         if (attrs["current_position"].is<int>() || attrs["current_position"].is<float>()) {
             st.hasCurrentPos = true;
             st.currentPos = (int)roundf(attrs["current_position"].as<float>());
+        }
+        if (attrs["current_tilt_position"].is<int>() || attrs["current_tilt_position"].is<float>()) {
+            st.hasTiltPos = true;
+            st.currentTiltPos = (int)roundf(attrs["current_tilt_position"].as<float>());
+        }
+
+        // Fan / Media / Number
+        if (attrs["percentage"].is<int>() || attrs["percentage"].is<float>()) {
+            st.hasPercentage = true;
+            st.percentage = (int)roundf(attrs["percentage"].as<float>());
+        }
+        if (attrs["volume_level"].is<float>() || attrs["volume_level"].is<int>()) {
+            st.hasVolume = true;
+            st.volumeLevel = attrs["volume_level"].as<float>();
+        }
+        if ((attrs["min"].is<float>() || attrs["min"].is<int>()) &&
+            (attrs["max"].is<float>() || attrs["max"].is<int>())) {
+            st.hasMinMax = true;
+            st.minVal = attrs["min"].as<float>();
+            st.maxVal = attrs["max"].as<float>();
+            if (attrs["step"].is<float>() || attrs["step"].is<int>()) {
+                float sv = attrs["step"].as<float>();
+                if (sv > 0.0f) st.stepVal = sv;
+            }
         }
     }
 }
 
 void HAClient::handleMessage(const char *jsonText, size_t length) {
-    // Use ArduinoJson filter so huge get_states responses only retain fields we use!
     SpiRamAllocator alloc;
     JsonDocument filter(&alloc);
     filter["type"] = true;
     filter["id"] = true;
     filter["success"] = true;
-
-    // Filter for get_states result array
-    JsonObject resItem = filter["result"].add<JsonObject>();
-    resItem["entity_id"] = true;
-    resItem["state"] = true;
-    resItem["attributes"]["friendly_name"] = true;
-    resItem["attributes"]["unit_of_measurement"] = true;
-    resItem["attributes"]["device_class"] = true;
-    resItem["attributes"]["brightness"] = true;
-    resItem["attributes"]["current_temperature"] = true;
-    resItem["attributes"]["temperature"] = true;
-    resItem["attributes"]["current_position"] = true;
-
-    // Filter for state_changed events
     filter["event"]["event_type"] = true;
-    JsonObject ns = filter["event"]["data"]["new_state"].to<JsonObject>();
-    ns["entity_id"] = true;
-    ns["state"] = true;
-    ns["attributes"]["friendly_name"] = true;
-    ns["attributes"]["unit_of_measurement"] = true;
-    ns["attributes"]["device_class"] = true;
-    ns["attributes"]["brightness"] = true;
-    ns["attributes"]["current_temperature"] = true;
-    ns["attributes"]["temperature"] = true;
-    ns["attributes"]["current_position"] = true;
+    addEntityFilter(filter["event"]["data"]["new_state"].to<JsonObject>());
 
     JsonDocument doc(&alloc);
     DeserializationError err = deserializeJson(doc, jsonText, length,
@@ -370,14 +455,12 @@ void HAClient::handleMessage(const char *jsonText, size_t length) {
         Serial.println("[ha] Authenticated OK!");
         setStatus(true, "Connected");
 
-        // Subscribe to real-time state changes over WebSocket (small per-event frames)
         JsonDocument sub;
         sub["id"] = 2;
         sub["type"] = "subscribe_events";
         sub["event_type"] = "state_changed";
         sendJson(sub);
 
-        // Fetch full initial entity list via streaming HTTP /api/states (handles any HA size!)
         _pendingStatesFetch = true;
         return;
     }
@@ -385,23 +468,6 @@ void HAClient::handleMessage(const char *jsonText, size_t length) {
     if (strcmp(mtype, "auth_invalid") == 0) {
         Serial.println("[ha] Auth invalid! Check Long-Lived Access Token.");
         setStatus(false, "Invalid HA token");
-        return;
-    }
-
-    if (strcmp(mtype, "result") == 0 && doc["id"].as<int>() == 1 && doc["success"].as<bool>()) {
-        _states.clear();
-        JsonArrayConst arr = doc["result"].as<JsonArrayConst>();
-        for (JsonObjectConst obj : arr) {
-            HAEntityState st;
-            parseEntityObject(obj, st);
-            if (!st.entityId.isEmpty()) {
-                _states[st.entityId] = std::move(st);
-            }
-        }
-        Serial.printf("[ha] Loaded %u entities\n", (unsigned)_states.size());
-        if (_onStatesLoaded) {
-            _onStatesLoaded();
-        }
         return;
     }
 
@@ -443,6 +509,12 @@ void HAClient::formatTile(const TileConfig &tc, TileView &out) const {
     String colHex = ConfigStore::colorNameToHex(tc.color.isEmpty() ? defCol : tc.color);
     out.color = DashboardUI::parseHex16(colHex.c_str(), DashboardUI::COL_WARN);
 
+    String effCard = resolveCardType(tc);
+    out.hasPopup = (effCard == "cover" || effCard == "climate" || effCard == "slider" ||
+                    domain == "cover" || domain == "climate" || domain == "light" ||
+                    domain == "fan" || domain == "media_player" ||
+                    domain == "number" || domain == "input_number");
+
     strncpy(out.icon, icon.c_str(), sizeof(out.icon) - 1);
 
     auto it = _states.find(tc.entityId);
@@ -466,17 +538,44 @@ void HAClient::formatTile(const TileConfig &tc, TileView &out) const {
     if (domain == "light") {
         active = (st.state == "on");
         if (active && st.hasBrightness) {
-            int pct = (int)roundf((st.brightness / 255.0f) * 100.0f);
+            int pct = constrain((int)roundf((st.brightness / 255.0f) * 100.0f), 0, 100);
             value = String(pct) + "%";
+            out.hasLevel = true;
+            out.levelPct = (uint8_t)pct;
+        } else {
+            value = active ? "ON" : "OFF";
+            if (effCard == "slider" || st.hasBrightness) {
+                out.hasLevel = true;
+                out.levelPct = active ? 100 : 0;
+            }
+        }
+    } else if (domain == "switch" || domain == "input_boolean") {
+        active = (st.state == "on");
+        value = active ? "ON" : "OFF";
+    } else if (domain == "fan") {
+        active = (st.state == "on");
+        if (st.hasPercentage) {
+            int pct = constrain(st.percentage, 0, 100);
+            value = active ? (String(pct) + "%") : "OFF";
+            out.hasLevel = true;
+            out.levelPct = active ? (uint8_t)pct : 0;
         } else {
             value = active ? "ON" : "OFF";
         }
-    } else if (domain == "switch" || domain == "input_boolean" || domain == "fan") {
-        active = (st.state == "on");
-        value = active ? "ON" : "OFF";
     } else if (domain == "climate") {
         active = (st.state != "off" && st.state != "unavailable" && st.state != "unknown");
-        if (st.hasCurrentTemp) {
+        // Mode-aware accent colors when active
+        if (st.state == "cool")            out.color = DashboardUI::COL_CYAN;
+        else if (st.state == "heat")       out.color = DashboardUI::COL_WARN;
+        else if (st.state == "heat_cool" || st.state == "auto") out.color = DashboardUI::COL_OK;
+        else if (st.state == "dry")        out.color = DashboardUI::COL_PURPLE;
+        else if (st.state == "fan_only")   out.color = 0x3B5F;
+
+        if (st.hasCurrentTemp && st.hasTargetTemp && active) {
+            char b[20];
+            snprintf(b, sizeof(b), "%.0f>%.0fC", st.currentTemp, st.targetTemp);
+            value = b;
+        } else if (st.hasCurrentTemp) {
             char b[16];
             snprintf(b, sizeof(b), "%.1fC", st.currentTemp);
             value = b;
@@ -486,6 +585,46 @@ void HAClient::formatTile(const TileConfig &tc, TileView &out) const {
             value = b;
         } else {
             value = value.substring(0, 9);
+        }
+
+        if (st.hasTargetTemp && st.maxTemp > st.minTemp) {
+            float frac = (st.targetTemp - st.minTemp) / (st.maxTemp - st.minTemp);
+            out.hasLevel = true;
+            out.levelPct = (uint8_t)constrain((int)roundf(frac * 100.0f), 0, 100);
+        }
+        String sub = st.state;
+        sub.toUpperCase();
+        strncpy(out.subBadge, sub.c_str(), sizeof(out.subBadge) - 1);
+    } else if (domain == "cover") {
+        active = (st.state == "open" || st.state == "opening");
+        if (st.hasCurrentPos) {
+            int pos = constrain(st.currentPos, 0, 100);
+            active = (pos > 0);
+            value = String(pos) + "%";
+            out.hasLevel = true;
+            out.levelPct = (uint8_t)pos;
+            if (pos == 0) strncpy(out.subBadge, "CLOSED", sizeof(out.subBadge) - 1);
+            else if (pos == 100) strncpy(out.subBadge, "OPEN", sizeof(out.subBadge) - 1);
+            else strncpy(out.subBadge, "BLIND", sizeof(out.subBadge) - 1);
+        } else {
+            value = value.substring(0, 8);
+            out.hasLevel = true;
+            out.levelPct = active ? 100 : 0;
+        }
+    } else if (domain == "number" || domain == "input_number") {
+        char *end = nullptr;
+        float num = strtof(st.state.c_str(), &end);
+        if (end && end != st.state.c_str()) {
+            char b[20];
+            if (fabsf(num - roundf(num)) > 0.05f) snprintf(b, sizeof(b), "%.1f", num);
+            else snprintf(b, sizeof(b), "%d", (int)roundf(num));
+            value = String(b) + st.unit;
+            if (st.hasMinMax && st.maxVal > st.minVal) {
+                float frac = (num - st.minVal) / (st.maxVal - st.minVal);
+                out.hasLevel = true;
+                out.levelPct = (uint8_t)constrain((int)roundf(frac * 100.0f), 0, 100);
+            }
+            active = (num > st.minVal);
         }
     } else if (domain == "weather") {
         if (st.hasTargetTemp) {
@@ -521,16 +660,13 @@ void HAClient::formatTile(const TileConfig &tc, TileView &out) const {
     } else if (domain == "media_player") {
         active = (st.state == "playing");
         value = active ? "PLAY" : value.substring(0, 8);
+        if (st.hasVolume) {
+            out.hasLevel = true;
+            out.levelPct = (uint8_t)constrain((int)roundf(st.volumeLevel * 100.0f), 0, 100);
+        }
     } else if (domain == "lock") {
         active = (st.state == "unlocked");
         value = active ? "OPEN" : "LOCKED";
-    } else if (domain == "cover") {
-        active = (st.state == "open");
-        if (st.hasCurrentPos) {
-            value = String(st.currentPos) + "%";
-        } else {
-            value = value.substring(0, 8);
-        }
     } else if (domain == "scene" || domain == "script" || domain == "button" || domain == "input_button") {
         active = false;
         value = "RUN";
@@ -544,7 +680,7 @@ void HAClient::formatTile(const TileConfig &tc, TileView &out) const {
 void HAClient::autoPopulatePages(std::vector<PageConfig> &outPages) const {
     outPages.clear();
 
-    std::vector<const HAEntityState *> controls, scenes, sensors, fallback;
+    std::vector<const HAEntityState *> controls, climateCovers, scenes, sensors, fallback;
     for (const auto &kv : _states) {
         const HAEntityState &st = kv.second;
         if (st.state == "unavailable" || st.state == "unknown") continue;
@@ -553,12 +689,14 @@ void HAClient::autoPopulatePages(std::vector<PageConfig> &outPages) const {
         if (dot <= 0) continue;
         String dom = st.entityId.substring(0, dot);
 
-        if (dom == "light" || dom == "switch" || dom == "input_boolean" ||
-            dom == "fan" || dom == "cover" || dom == "lock" || dom == "media_player") {
+        if (dom == "cover" || dom == "climate") {
+            climateCovers.push_back(&st);
+        } else if (dom == "light" || dom == "switch" || dom == "input_boolean" ||
+                   dom == "fan" || dom == "lock" || dom == "media_player") {
             controls.push_back(&st);
         } else if (dom == "scene" || dom == "script") {
             scenes.push_back(&st);
-        } else if (dom == "climate" || dom == "weather" || dom == "binary_sensor" ||
+        } else if (dom == "weather" || dom == "binary_sensor" ||
                    (dom == "sensor" && (st.deviceClass == "temperature" || st.deviceClass == "humidity" ||
                                         st.deviceClass == "power" || st.deviceClass == "energy" ||
                                         st.deviceClass == "battery"))) {
@@ -576,6 +714,7 @@ void HAClient::autoPopulatePages(std::vector<PageConfig> &outPages) const {
         String tail = (dot > 0) ? st->entityId.substring(dot + 1) : st->entityId;
         tail.replace("_", " ");
         ConfigStore::domainDefaults(dom, tc.icon, tc.color);
+        tc.cardType = "auto";
         tc.label = ConfigStore::sanitizeAscii(st->friendlyName.isEmpty() ? tail : st->friendlyName, 18);
         return tc;
     };
@@ -592,6 +731,7 @@ void HAClient::autoPopulatePages(std::vector<PageConfig> &outPages) const {
     };
 
     appendPages("Controls", controls, 2);
+    appendPages("Blinds & AC", climateCovers, 2);
     appendPages("Scenes", scenes, 1);
     appendPages("Sensors", sensors, 1);
 
@@ -603,6 +743,171 @@ void HAClient::autoPopulatePages(std::vector<PageConfig> &outPages) const {
         }
         outPages.push_back(std::move(pc));
     }
+}
+
+bool HAClient::callServiceSimple(const String &domain, const String &service, const String &entityId) {
+    if (!_authenticated || entityId.isEmpty()) return false;
+    JsonDocument msg;
+    msg["id"] = ++_msgId;
+    msg["type"] = "call_service";
+    msg["domain"] = domain;
+    msg["service"] = service;
+    msg["service_data"]["entity_id"] = entityId;
+    sendJson(msg);
+    return true;
+}
+
+bool HAClient::setCoverPosition(const String &entityId, int positionPct) {
+    if (!_authenticated || entityId.isEmpty()) return false;
+    JsonDocument msg;
+    msg["id"] = ++_msgId;
+    msg["type"] = "call_service";
+    msg["domain"] = "cover";
+    msg["service"] = "set_cover_position";
+    msg["service_data"]["entity_id"] = entityId;
+    msg["service_data"]["position"] = constrain(positionPct, 0, 100);
+    sendJson(msg);
+    return true;
+}
+
+bool HAClient::setCoverTiltPosition(const String &entityId, int tiltPct) {
+    if (!_authenticated || entityId.isEmpty()) return false;
+    JsonDocument msg;
+    msg["id"] = ++_msgId;
+    msg["type"] = "call_service";
+    msg["domain"] = "cover";
+    msg["service"] = "set_cover_tilt_position";
+    msg["service_data"]["entity_id"] = entityId;
+    msg["service_data"]["tilt_position"] = constrain(tiltPct, 0, 100);
+    sendJson(msg);
+    return true;
+}
+
+bool HAClient::setClimateTemperature(const String &entityId, float tempC) {
+    if (!_authenticated || entityId.isEmpty()) return false;
+    JsonDocument msg;
+    msg["id"] = ++_msgId;
+    msg["type"] = "call_service";
+    msg["domain"] = "climate";
+    msg["service"] = "set_temperature";
+    msg["service_data"]["entity_id"] = entityId;
+    msg["service_data"]["temperature"] = roundf(tempC * 10.0f) / 10.0f;
+    sendJson(msg);
+    return true;
+}
+
+bool HAClient::setClimateHvacMode(const String &entityId, const String &mode) {
+    if (!_authenticated || entityId.isEmpty() || mode.isEmpty()) return false;
+    JsonDocument msg;
+    msg["id"] = ++_msgId;
+    msg["type"] = "call_service";
+    msg["domain"] = "climate";
+    msg["service"] = "set_hvac_mode";
+    msg["service_data"]["entity_id"] = entityId;
+    msg["service_data"]["hvac_mode"] = mode;
+    sendJson(msg);
+    return true;
+}
+
+bool HAClient::setClimateFanMode(const String &entityId, const String &mode) {
+    if (!_authenticated || entityId.isEmpty() || mode.isEmpty()) return false;
+    JsonDocument msg;
+    msg["id"] = ++_msgId;
+    msg["type"] = "call_service";
+    msg["domain"] = "climate";
+    msg["service"] = "set_fan_mode";
+    msg["service_data"]["entity_id"] = entityId;
+    msg["service_data"]["fan_mode"] = mode;
+    sendJson(msg);
+    return true;
+}
+
+bool HAClient::setClimateSwingMode(const String &entityId, const String &mode) {
+    if (!_authenticated || entityId.isEmpty() || mode.isEmpty()) return false;
+    JsonDocument msg;
+    msg["id"] = ++_msgId;
+    msg["type"] = "call_service";
+    msg["domain"] = "climate";
+    msg["service"] = "set_swing_mode";
+    msg["service_data"]["entity_id"] = entityId;
+    msg["service_data"]["swing_mode"] = mode;
+    sendJson(msg);
+    return true;
+}
+
+bool HAClient::setLightBrightnessPct(const String &entityId, int pct) {
+    if (!_authenticated || entityId.isEmpty()) return false;
+    pct = constrain(pct, 0, 100);
+    if (pct == 0) {
+        return callServiceSimple("light", "turn_off", entityId);
+    }
+    JsonDocument msg;
+    msg["id"] = ++_msgId;
+    msg["type"] = "call_service";
+    msg["domain"] = "light";
+    msg["service"] = "turn_on";
+    msg["service_data"]["entity_id"] = entityId;
+    msg["service_data"]["brightness_pct"] = pct;
+    sendJson(msg);
+    return true;
+}
+
+bool HAClient::setLightColorTempKelvin(const String &entityId, int kelvin) {
+    if (!_authenticated || entityId.isEmpty()) return false;
+    JsonDocument msg;
+    msg["id"] = ++_msgId;
+    msg["type"] = "call_service";
+    msg["domain"] = "light";
+    msg["service"] = "turn_on";
+    msg["service_data"]["entity_id"] = entityId;
+    msg["service_data"]["color_temp_kelvin"] = constrain(kelvin, 1500, 9000);
+    sendJson(msg);
+    return true;
+}
+
+bool HAClient::setFanPercentage(const String &entityId, int pct) {
+    if (!_authenticated || entityId.isEmpty()) return false;
+    pct = constrain(pct, 0, 100);
+    if (pct == 0) {
+        return callServiceSimple("fan", "turn_off", entityId);
+    }
+    JsonDocument msg;
+    msg["id"] = ++_msgId;
+    msg["type"] = "call_service";
+    msg["domain"] = "fan";
+    msg["service"] = "set_percentage";
+    msg["service_data"]["entity_id"] = entityId;
+    msg["service_data"]["percentage"] = pct;
+    sendJson(msg);
+    return true;
+}
+
+bool HAClient::setMediaVolume(const String &entityId, float volume01) {
+    if (!_authenticated || entityId.isEmpty()) return false;
+    JsonDocument msg;
+    msg["id"] = ++_msgId;
+    msg["type"] = "call_service";
+    msg["domain"] = "media_player";
+    msg["service"] = "volume_set";
+    msg["service_data"]["entity_id"] = entityId;
+    msg["service_data"]["volume_level"] = constrain(volume01, 0.0f, 1.0f);
+    sendJson(msg);
+    return true;
+}
+
+bool HAClient::setNumberValue(const String &entityId, float val) {
+    if (!_authenticated || entityId.isEmpty()) return false;
+    int dot = entityId.indexOf('.');
+    String domain = (dot > 0) ? entityId.substring(0, dot) : "number";
+    JsonDocument msg;
+    msg["id"] = ++_msgId;
+    msg["type"] = "call_service";
+    msg["domain"] = domain;
+    msg["service"] = "set_value";
+    msg["service_data"]["entity_id"] = entityId;
+    msg["service_data"]["value"] = val;
+    sendJson(msg);
+    return true;
 }
 
 bool HAClient::triggerTileTap(const TileConfig &tc, String &toastMsg, uint16_t &toastCol) {
@@ -642,14 +947,7 @@ bool HAClient::triggerTileTap(const TileConfig &tc, String &toastMsg, uint16_t &
         return false;
     }
 
-    JsonDocument msg;
-    msg["id"] = ++_msgId;
-    msg["type"] = "call_service";
-    msg["domain"] = domain;
-    msg["service"] = service;
-    msg["service_data"]["entity_id"] = tc.entityId;
-    sendJson(msg);
-
+    callServiceSimple(domain, service, tc.entityId);
     toastMsg = service + ": " + label;
     toastCol = DashboardUI::COL_WARN;
     return true;

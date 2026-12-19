@@ -9,6 +9,7 @@ struct TileConfig {
     String label;
     String icon;
     String color;
+    String cardType = "auto"; // auto, toggle, slider, cover, climate, sensor
 };
 
 struct PageConfig {

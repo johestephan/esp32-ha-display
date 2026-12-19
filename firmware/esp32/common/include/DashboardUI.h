@@ -9,15 +9,80 @@
 struct TileView {
     bool defined = false;
     bool active = false;
+    bool hasLevel = false;       // Draws inline level/position bar at bottom of tile
+    bool hasPopup = false;       // Draws subtle control indicator in top-right
+    uint8_t levelPct = 0;        // 0..100
     uint16_t color = 0xFD20;
     char icon[16] = "";
     char label[28] = "";
     char value[24] = "";
+    char subBadge[12] = "";      // Optional small badge (e.g. "COOL", "OPEN")
 };
 
 struct WifiScanItem {
     String ssid;
     int32_t rssi = -100;
+};
+
+enum class ControlKind : uint8_t {
+    NONE = 0,
+    COVER,    // MotionBlinds / shades: Position slider + optional Tilt + Open/Stop/Close
+    CLIMATE,  // Airco / thermostat: Temp slider + -/+ + HVAC modes + Fan + Swing
+    SLIDER    // Light (brightness + optional CCT), Fan (%), Number (min..max), Media (vol + transport)
+};
+
+struct EntityControlData {
+    ControlKind kind = ControlKind::NONE;
+    int8_t slot = -1;
+    String entityId;
+    String domain;
+    String title;
+    String stateText;
+    uint16_t accent = 0x05DF;
+    bool active = false;
+
+    // Primary slider (position %, temp C, brightness %, fan %, volume %, number val)
+    String primaryLabel;
+    float primaryVal = 0.0f;
+    float primaryMin = 0.0f;
+    float primaryMax = 100.0f;
+    float primaryStep = 1.0f;
+    String primaryUnit = "%";
+
+    // Optional secondary slider (cover tilt %, light color temp K)
+    bool hasSecondary = false;
+    String secondaryLabel;
+    float secondaryVal = 0.0f;
+    float secondaryMin = 0.0f;
+    float secondaryMax = 100.0f;
+    String secondaryUnit;
+
+    // Climate specifics
+    bool hasCurrentTemp = false;
+    float currentTemp = 0.0f;
+    bool hasHumidity = false;
+    float currentHumidity = 0.0f;
+    std::vector<String> hvacModes;
+    String activeHvacMode;
+    String fanMode;
+    std::vector<String> fanModes;
+    String swingMode;
+    std::vector<String> swingModes;
+};
+
+struct TileConfigEntityItem {
+    String entityId;
+    String friendlyName;
+    String state;
+};
+
+struct TileConfigViewData {
+    int8_t slot = 0;
+    TileConfig tile;
+    String domainFilter = "all"; // all, light, cover, climate, switch, sensor
+    int listPage = 0;
+    int totalMatches = 0;
+    std::vector<TileConfigEntityItem> visibleEntities; // up to 5 rows on current page
 };
 
 enum class ScreenView : uint8_t {
@@ -28,12 +93,15 @@ enum class ScreenView : uint8_t {
     SETTINGS_HA,
     SETTINGS_UM,
     KEYBOARD,
-    EMERGENCY_112
+    EMERGENCY_112,
+    ENTITY_CONTROL,
+    TILE_CONFIG
 };
 
 enum class HitArea : uint8_t {
     NONE = 0,
     TILE,
+    TILE_EMPTY,
     NAV_PREV,
     NAV_NEXT,
     BRIGHTNESS,
@@ -85,13 +153,41 @@ enum class HitArea : uint8_t {
     KB_SAVE,
 
     // Full-screen 112 Emergency Alert
-    EMERGENCY_DISMISS
+    EMERGENCY_DISMISS,
+
+    // Interactive Entity Control Modal (Cover / Climate / Slider)
+    CTRL_CLOSE,
+    CTRL_OPEN_CONFIG,
+    CTRL_SLIDER1,
+    CTRL_SLIDER2,
+    CTRL_DEC,
+    CTRL_INC,
+    CTRL_BTN_A,       // Cover: Open  | Slider: Toggle/Power | Media: Prev
+    CTRL_BTN_B,       // Cover: Stop  | Media: Play/Pause
+    CTRL_BTN_C,       // Cover: Close | Media: Next
+    CTRL_HVAC_MODE,   // index = mode index in hvacModes
+    CTRL_FAN_CYCLE,
+    CTRL_SWING_CYCLE,
+
+    // On-screen Tile Configurator
+    TCFG_CLOSE,
+    TCFG_SAVE,
+    TCFG_CLEAR,
+    TCFG_EDIT_LABEL,
+    TCFG_CYCLE_CARD,
+    TCFG_CYCLE_ICON,
+    TCFG_PICK_COLOR,  // index = 0..6
+    TCFG_FILTER,      // index = 0..5 (all, light, cover, climate, switch, sensor)
+    TCFG_PICK_ENTITY, // index = 0..4
+    TCFG_PAGE_PREV,
+    TCFG_PAGE_NEXT
 };
 
 struct HitResult {
     HitArea area = HitArea::NONE;
-    int8_t index = -1; // tile slot or Wi-Fi scan row
-    char keyChar = 0;  // character for KB_KEY
+    int8_t index = -1;
+    char keyChar = 0;
+    float sliderFrac = 0.0f; // 0.0..1.0 for slider drags/taps
 };
 
 struct SettingsViewData {
@@ -124,7 +220,7 @@ public:
 
     static constexpr uint8_t TILE_COLS  = 4;
     static constexpr uint8_t TILE_ROWS  = 2;
-    static constexpr uint8_t TILE_COUNT = TILE_COLS * TILE_ROWS; // 8 tiles per page
+    static constexpr uint8_t TILE_COUNT = TILE_COLS * TILE_ROWS;
 
     static constexpr int16_t TILE_W = 181;
     static constexpr int16_t TILE_H = 172;
@@ -143,7 +239,7 @@ public:
     static constexpr int16_t NAV_Y  = 10;
     static constexpr int16_t NAV_H  = 44;
 
-    // Palette (RGB565) - matches existing TFT_LCD.ino slate theme
+    // Palette (RGB565)
     static constexpr uint16_t COL_BG         = 0x08A5; // Deep slate #0F172A
     static constexpr uint16_t COL_BAR        = 0x1947; // Slate #1E293B
     static constexpr uint16_t COL_CARD_OFF   = 0x1947; // Slate #1E293B
@@ -185,6 +281,13 @@ public:
     void drawEmergency112(const char *fromMac, const char *message, const char *timeStr);
     void clearEmergencyView() { if (_view == ScreenView::EMERGENCY_112) _view = ScreenView::DASHBOARD; }
 
+    // Interactive Entity Control Modal (MotionBlinds / Airco / Dimmer / Slider)
+    void drawEntityControl(const EntityControlData &data);
+    void redrawControlSliderOnly(const EntityControlData &data, bool secondary);
+
+    // On-screen Tile Configurator
+    void drawTileConfig(const TileConfigViewData &data);
+
     // On-screen touch keyboard
     void openKeyboard(const char *prompt, const String &initialValue, bool maskValue);
     void drawKeyboard();
@@ -223,16 +326,27 @@ private:
     bool _kbSym = false;
     uint8_t _wifiScanCount = 0;
 
+    // Cached geometry state for Entity Control & Tile Config hit testing
+    ControlKind _ctrlKind = ControlKind::NONE;
+    bool _ctrlHasSecondary = false;
+    bool _ctrlIsMedia = false;
+    uint8_t _ctrlHvacCount = 0;
+    bool _ctrlHasFan = false;
+    bool _ctrlHasSwing = false;
+    uint8_t _tcfgEntityCount = 0;
+
     void drawIcon(LovyanGFX &canvas, const char *icon, int16_t cx, int16_t cy,
                   uint16_t fg, uint16_t bg);
     void drawSunIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, uint16_t fg);
     void drawGearIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, uint16_t fg, uint16_t bg);
     void drawWifiIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, uint16_t fg, uint16_t bg);
     void drawMeshIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, uint16_t fg);
+    void drawSliderBar(int16_t x, int16_t y, int16_t w, int16_t h, float frac,
+                       uint16_t fillCol, const char *leftLbl, const char *rightVal);
     void drawButton(int16_t x, int16_t y, int16_t w, int16_t h, const char *label,
                     uint16_t bg, uint16_t fg, uint16_t border, bool bigFont = false);
     void drawBadge(int16_t x, int16_t y, int16_t w, int16_t h, const char *label,
                    uint16_t bg, uint16_t fg);
-    void drawSettingsHeader(const char *title);
+    void drawSettingsHeader(const char *title, const char *rightBtn = nullptr);
     const char *kbRowChars(int row) const;
 };

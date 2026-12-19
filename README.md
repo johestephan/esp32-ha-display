@@ -43,8 +43,13 @@ Licensed under the **Apache License 2.0** (see [LICENSE](LICENSE)).
 
 ## Key Features (ESP32 Standalone Firmware)
 
-* **Home Assistant Live Dashboard (4×2 Tiles / Page)**
-  * Streaming HTTP `GET /api/states` initial load (handles large Home Assistant instances cleanly) + persistent WebSocket `/api/websocket` for real-time `state_changed` updates and `call_service` tile actions.
+* **Home Assistant Live Dashboard (4×2 Rich Cards / Page)**
+  * Streaming HTTP `GET /api/states` initial load (handles large Home Assistant instances cleanly) + persistent WebSocket `/api/websocket` for real-time `state_changed` updates and `call_service` actions.
+  * **Rich Card Types & Interactive Control Modals:**
+    * **MotionBlinds / Cover (`cover`):** Inline position bar + tap to open draggable **Position Slider (0–100%)**, optional **Tilt Slider**, and **Open / Stop / Close** buttons.
+    * **Airco / Climate (`climate`):** Mode-colored tile showing room & target temp + tap to open **Target Temp Slider**, `-`/`+` steppers, dynamic **HVAC Mode** buttons (`Off`, `Cool`, `Heat`, `Auto`, `Dry`, `Fan`), and **Fan / Swing Mode** selectors.
+    * **Dimmers, Fans, Media & Numbers (`light`, `fan`, `media_player`, `number`, `input_number`):** Inline level bar; short tap toggles lights/fans (or set `card_type = slider` to open the slider directly), long-press (~0.5s) opens draggable **Brightness / Color Temp / Speed / Volume Slider** modal.
+    * **Touch-to-Configure (`Tile Configurator`):** Tap any empty `+` tile, long-press any tile, or tap **Config** inside any control modal to pick an HA entity (with domain filter tabs), edit label, choose card type (`auto`, `slider`, `toggle`, `cover`, `climate`, `sensor`), icon, and accent color directly on screen.
   * Flicker-free PSRAM-sprite rendering with LovyanGFX, vector icons, NTP clock, page navigation, brightness cycle button, and auto-dim wake-on-touch.
 * **On-Screen Touch Settings (Gear Icon)**
   * **Set Wi-Fi:** Scan nearby Wi-Fi networks, tap to pick an SSID, type password via the built-in 800×480 touch keyboard, reconnect, or start the Setup AP.

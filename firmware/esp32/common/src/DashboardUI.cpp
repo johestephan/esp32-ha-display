@@ -178,6 +178,15 @@ void DashboardUI::drawIcon(LovyanGFX &c, const char *icon, int16_t cx, int16_t c
         c.fillRoundRect(cx - 7, cy - 15, 14, 15, 6, bg);
         c.fillRoundRect(cx - 17, cy - 3, 34, 23, 5, fg);
         c.fillCircle(cx, cy + 8, 4, bg);
+    } else if (strcmp(icon, "cover") == 0 || strcmp(icon, "blinds") == 0) {
+        // Window frame + horizontal slats (MotionBlinds)
+        c.drawRoundRect(cx - 18, cy - 19, 36, 38, 4, fg);
+        c.fillRect(cx - 18, cy - 19, 36, 7, fg);
+        c.fillRect(cx - 14, cy - 8, 28, 4, fg);
+        c.fillRect(cx - 14, cy - 1, 28, 4, fg);
+        c.fillRect(cx - 14, cy + 6, 28, 4, fg);
+        c.drawFastVLine(cx + 10, cy - 12, 26, fg);
+        c.fillCircle(cx + 10, cy + 14, 3, fg);
     } else if (strcmp(icon, "fan") == 0) {
         c.fillCircle(cx, cy, 5, fg);
         c.fillCircle(cx, cy - 14, 8, fg);
@@ -278,7 +287,7 @@ void DashboardUI::drawHeader(int8_t navHighlight) {
     _headerSpr.pushSprite(_gfx, 0, 0);
 }
 
-void DashboardUI::drawSettingsHeader(const char *title) {
+void DashboardUI::drawSettingsHeader(const char *title, const char *rightBtn) {
     if (!_gfx) return;
     _headerSpr.fillScreen(COL_BAR);
     _headerSpr.drawFastHLine(0, BAR_H - 1, SCREEN_W, COL_BORDER_OFF);
@@ -297,13 +306,55 @@ void DashboardUI::drawSettingsHeader(const char *title) {
     _headerSpr.setTextColor(COL_CYAN);
     _headerSpr.drawString(title, SCREEN_W / 2, 32);
 
-    // Clock on right
-    _headerSpr.setFont(&fonts::FreeSansBold12pt7b);
-    _headerSpr.setTextDatum(middle_right);
-    _headerSpr.setTextColor(COL_TEXT_MUTED);
-    _headerSpr.drawString(_clockStr, SCREEN_W - 20, 32);
+    if (rightBtn && *rightBtn) {
+        _headerSpr.fillRoundRect(SCREEN_W - 134, 10, 120, 44, 10, COL_BORDER_OFF);
+        _headerSpr.drawRoundRect(SCREEN_W - 134, 10, 120, 44, 10, COL_CYAN);
+        _headerSpr.setFont(&fonts::FreeSansBold9pt7b);
+        _headerSpr.setTextDatum(middle_center);
+        _headerSpr.setTextColor(COL_CYAN);
+        _headerSpr.drawString(rightBtn, SCREEN_W - 74, 32);
+    } else {
+        _headerSpr.setFont(&fonts::FreeSansBold12pt7b);
+        _headerSpr.setTextDatum(middle_right);
+        _headerSpr.setTextColor(COL_TEXT_MUTED);
+        _headerSpr.drawString(_clockStr, SCREEN_W - 20, 32);
+    }
 
     _headerSpr.pushSprite(_gfx, 0, 0);
+}
+
+void DashboardUI::drawSliderBar(int16_t x, int16_t y, int16_t w, int16_t h, float frac,
+                                uint16_t fillCol, const char *leftLbl, const char *rightVal) {
+    if (!_gfx) return;
+    if (frac < 0.0f) frac = 0.0f;
+    if (frac > 1.0f) frac = 1.0f;
+
+    int16_t r = h / 2;
+    _gfx->fillRoundRect(x, y, w, h, r, COL_BG);
+    _gfx->drawRoundRect(x, y, w, h, r, COL_BORDER_OFF);
+
+    int16_t innerW = w - 8;
+    int16_t fillW = (int16_t)roundf(innerW * frac);
+    if (fillW > 8) {
+        _gfx->fillRoundRect(x + 4, y + 4, fillW, h - 8, (h - 8) / 2, fillCol);
+    }
+
+    // Thumb knob
+    int16_t thumbX = x + 4 + constrain(fillW, 12, innerW - 12);
+    _gfx->fillCircle(thumbX, y + h / 2, (h - 14) / 2, TFT_WHITE);
+
+    if (leftLbl && *leftLbl) {
+        _gfx->setFont(&fonts::FreeSansBold9pt7b);
+        _gfx->setTextDatum(middle_left);
+        _gfx->setTextColor(frac > 0.35f ? TFT_BLACK : COL_TEXT_MAIN);
+        _gfx->drawString(leftLbl, x + 22, y + h / 2);
+    }
+    if (rightVal && *rightVal) {
+        _gfx->setFont(&fonts::FreeSansBold12pt7b);
+        _gfx->setTextDatum(middle_right);
+        _gfx->setTextColor(frac > 0.82f ? TFT_BLACK : COL_TEXT_MAIN);
+        _gfx->drawString(rightVal, x + w - 22, y + h / 2);
+    }
 }
 
 void DashboardUI::drawTile(uint8_t slot, bool highlight) {
@@ -317,6 +368,9 @@ void DashboardUI::drawTile(uint8_t slot, bool highlight) {
     if (!t.defined) {
         _tileSpr.fillRoundRect(0, 0, TILE_W, TILE_H, 14, COL_BG);
         _tileSpr.drawRoundRect(0, 0, TILE_W, TILE_H, 14, COL_BORDER_OFF);
+        // Subtle "+" hint to tap and add/configure a tile right on screen
+        _tileSpr.fillRect(TILE_W / 2 - 12, TILE_H / 2 - 2, 25, 4, COL_BORDER_OFF);
+        _tileSpr.fillRect(TILE_W / 2 - 2, TILE_H / 2 - 12, 4, 25, COL_BORDER_OFF);
         _tileSpr.pushSprite(_gfx, x, y);
         return;
     }
@@ -333,7 +387,23 @@ void DashboardUI::drawTile(uint8_t slot, bool highlight) {
         _tileSpr.drawRoundRect(1, 1, TILE_W - 2, TILE_H - 2, 13, border);
     }
 
-    drawIcon(_tileSpr, t.icon, TILE_W / 2, 46, iconFg, bg);
+    // Subtle slider/popup dots indicator in top-right for interactive cards (blinds/airco/dimmers)
+    if (t.hasPopup) {
+        uint16_t dotCol = t.active ? 0x2104 : COL_TEXT_MUTED;
+        _tileSpr.fillCircle(TILE_W - 24, 14, 2, dotCol);
+        _tileSpr.fillCircle(TILE_W - 17, 14, 2, dotCol);
+        _tileSpr.fillCircle(TILE_W - 10, 14, 2, dotCol);
+    }
+
+    // Optional small mode badge in top-left (e.g. COOL, HEAT, OPEN)
+    if (t.subBadge[0] != '\0') {
+        _tileSpr.setFont(&fonts::Font0);
+        _tileSpr.setTextDatum(top_left);
+        _tileSpr.setTextColor(t.active ? 0x18E3 : COL_TEXT_MUTED);
+        _tileSpr.drawString(t.subBadge, 11, 10);
+    }
+
+    drawIcon(_tileSpr, t.icon, TILE_W / 2, t.hasLevel ? 42 : 46, iconFg, bg);
 
     _tileSpr.setFont(&fonts::FreeSans9pt7b);
     _tileSpr.setTextDatum(middle_center);
@@ -344,7 +414,7 @@ void DashboardUI::drawTile(uint8_t slot, bool highlight) {
     while (strlen(lbl) > 3 && _tileSpr.textWidth(lbl) > TILE_W - 14) {
         lbl[strlen(lbl) - 1] = '\0';
     }
-    _tileSpr.drawString(lbl, TILE_W / 2, 97);
+    _tileSpr.drawString(lbl, TILE_W / 2, t.hasLevel ? 88 : 97);
 
     _tileSpr.setFont(&fonts::FreeSansBold18pt7b);
     if (_tileSpr.textWidth(t.value) > TILE_W - 16) {
@@ -354,7 +424,19 @@ void DashboardUI::drawTile(uint8_t slot, bool highlight) {
         _tileSpr.setFont(&fonts::FreeSansBold9pt7b);
     }
     _tileSpr.setTextColor(t.active ? fgSub : COL_TEXT_MAIN);
-    _tileSpr.drawString(t.value, TILE_W / 2, 136);
+    _tileSpr.drawString(t.value, TILE_W / 2, t.hasLevel ? 122 : 136);
+
+    // Inline slider/level progress bar at bottom of card (MotionBlinds, Dimmers, Airco, Fans)
+    if (t.hasLevel) {
+        int16_t bx = 14, by = TILE_H - 22, bw = TILE_W - 28, bh = 10;
+        uint16_t trackCol = t.active ? 0x2104 : COL_BG;
+        uint16_t barCol   = t.active ? TFT_WHITE : t.color;
+        _tileSpr.fillRoundRect(bx, by, bw, bh, 5, trackCol);
+        int16_t fw = (int16_t)((bw * constrain((int)t.levelPct, 0, 100)) / 100);
+        if (fw > 4) {
+            _tileSpr.fillRoundRect(bx, by, fw, bh, 5, barCol);
+        }
+    }
 
     _tileSpr.pushSprite(_gfx, x, y);
 }
@@ -939,6 +1021,321 @@ void DashboardUI::drawEmergency112(const char *fromMac, const char *message, con
 }
 
 // ============================================================================
+// Interactive Entity Control Modal (MotionBlinds / Airco / Dimmer / Slider)
+// ============================================================================
+static String formatSliderVal(float val, float step, const String &unit) {
+    char buf[24];
+    if (step < 0.99f && fabsf(val - roundf(val)) > 0.05f) {
+        snprintf(buf, sizeof(buf), "%.1f%s", val, unit.c_str());
+    } else {
+        snprintf(buf, sizeof(buf), "%d%s", (int)roundf(val), unit.c_str());
+    }
+    return String(buf);
+}
+
+static uint16_t hvacModeColor(const String &mode) {
+    if (mode == "cool")      return DashboardUI::COL_CYAN;
+    if (mode == "heat")      return DashboardUI::COL_WARN;
+    if (mode == "heat_cool" || mode == "auto") return DashboardUI::COL_OK;
+    if (mode == "dry")       return DashboardUI::COL_PURPLE;
+    if (mode == "fan_only")  return 0x3B5F;
+    return DashboardUI::COL_BORDER_OFF;
+}
+
+static const char *hvacModeLabel(const String &mode) {
+    if (mode == "off")       return "OFF";
+    if (mode == "cool")      return "COOL";
+    if (mode == "heat")      return "HEAT";
+    if (mode == "heat_cool") return "AUTO";
+    if (mode == "auto")      return "AUTO";
+    if (mode == "dry")       return "DRY";
+    if (mode == "fan_only")  return "FAN";
+    return mode.c_str();
+}
+
+void DashboardUI::redrawControlSliderOnly(const EntityControlData &d, bool secondary) {
+    if (!_gfx) return;
+    if (!secondary) {
+        float span = (d.primaryMax > d.primaryMin) ? (d.primaryMax - d.primaryMin) : 100.0f;
+        float frac = (d.primaryVal - d.primaryMin) / span;
+        String valStr = formatSliderVal(d.primaryVal, d.primaryStep, d.primaryUnit);
+        int16_t sy = (d.kind == ControlKind::CLIMATE) ? 186 : 196;
+        drawSliderBar(44, sy, 712, 58, frac, d.accent, d.primaryLabel.c_str(), valStr.c_str());
+
+        // Also update the big value readout above the slider
+        if (d.kind == ControlKind::CLIMATE) {
+            _gfx->fillRoundRect(250, 88, 300, 74, 12, COL_CARD_OFF);
+            _gfx->setTextDatum(middle_center);
+            _gfx->setFont(&fonts::FreeSansBold24pt7b);
+            _gfx->setTextColor(d.active ? d.accent : COL_TEXT_MAIN);
+            _gfx->drawString(valStr.c_str(), 400, 125);
+        } else {
+            _gfx->fillRoundRect(240, 88, 320, 78, 12, COL_CARD_OFF);
+            _gfx->setTextDatum(middle_center);
+            _gfx->setFont(&fonts::FreeSansBold24pt7b);
+            _gfx->setTextColor(d.active ? d.accent : COL_TEXT_MAIN);
+            _gfx->drawString(valStr.c_str(), 400, 127);
+        }
+    } else if (d.hasSecondary) {
+        float span = (d.secondaryMax > d.secondaryMin) ? (d.secondaryMax - d.secondaryMin) : 100.0f;
+        float frac = (d.secondaryVal - d.secondaryMin) / span;
+        String valStr = formatSliderVal(d.secondaryVal, 1.0f, d.secondaryUnit);
+        drawSliderBar(44, 272, 712, 54, frac, COL_WARN, d.secondaryLabel.c_str(), valStr.c_str());
+    }
+}
+
+void DashboardUI::drawEntityControl(const EntityControlData &d) {
+    if (!_gfx) return;
+    _view = ScreenView::ENTITY_CONTROL;
+    _ctrlKind = d.kind;
+    _ctrlHasSecondary = d.hasSecondary;
+    _ctrlIsMedia = (d.domain == "media_player");
+    _ctrlHvacCount = (uint8_t)min((size_t)6, d.hvacModes.size());
+    _ctrlHasFan = !d.fanModes.empty();
+    _ctrlHasSwing = !d.swingModes.empty();
+
+    String hdrTitle = ConfigStore::sanitizeAscii(d.title, 26);
+    drawSettingsHeader(hdrTitle.c_str(), "Config");
+    _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
+
+    // Main control card container
+    _gfx->fillRoundRect(22, 76, 756, 352, 18, COL_CARD_OFF);
+    _gfx->drawRoundRect(22, 76, 756, 352, 18, d.active ? d.accent : COL_BORDER_OFF);
+
+    if (d.kind == ControlKind::CLIMATE) {
+        // --- CLIMATE / AIRCO CONTROL ---
+        // Left: current room temp & humidity
+        _gfx->setTextDatum(middle_left);
+        _gfx->setFont(&fonts::FreeSans9pt7b);
+        _gfx->setTextColor(COL_TEXT_MUTED);
+        _gfx->drawString("Room", 46, 102);
+        char curBuf[32];
+        if (d.hasCurrentTemp) snprintf(curBuf, sizeof(curBuf), "%.1fC", d.currentTemp);
+        else snprintf(curBuf, sizeof(curBuf), "--");
+        _gfx->setFont(&fonts::FreeSansBold18pt7b);
+        _gfx->setTextColor(COL_TEXT_MAIN);
+        _gfx->drawString(curBuf, 46, 136);
+        if (d.hasHumidity) {
+            char humBuf[24];
+            snprintf(humBuf, sizeof(humBuf), "Hum: %.0f%%", d.currentHumidity);
+            _gfx->setFont(&fonts::FreeSans9pt7b);
+            _gfx->setTextColor(COL_CYAN);
+            _gfx->drawString(humBuf, 46, 166);
+        }
+
+        // Center: Target Temperature + big - / + buttons
+        drawButton(176, 98, 66, 56, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+        drawButton(558, 98, 66, 56, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+
+        // Right: Active mode pill
+        String stUpper = d.stateText;
+        stUpper.toUpperCase();
+        drawBadge(640, 106, 118, 38, stUpper.c_str(),
+                  d.active ? hvacModeColor(d.activeHvacMode) : COL_BORDER_OFF,
+                  d.active ? TFT_BLACK : COL_TEXT_MAIN);
+
+        // Temperature Slider
+        redrawControlSliderOnly(d, false);
+
+        // HVAC Modes Row (y = 264, h = 52)
+        if (_ctrlHvacCount > 0) {
+            int16_t gap = 10;
+            int16_t totalW = 712;
+            int16_t bw = (totalW - (_ctrlHvacCount - 1) * gap) / _ctrlHvacCount;
+            for (uint8_t i = 0; i < _ctrlHvacCount; i++) {
+                int16_t bx = 44 + i * (bw + gap);
+                bool isSel = (d.hvacModes[i] == d.activeHvacMode);
+                uint16_t mCol = hvacModeColor(d.hvacModes[i]);
+                drawButton(bx, 264, bw, 54, hvacModeLabel(d.hvacModes[i]),
+                           isSel ? mCol : COL_BG,
+                           isSel ? (d.hvacModes[i] == "off" ? COL_TEXT_MAIN : TFT_BLACK) : COL_TEXT_MAIN,
+                           isSel ? TFT_WHITE : COL_BORDER_OFF, false);
+            }
+        }
+
+        // Bottom row: Fan Mode + Swing Mode selectors (y = 336, h = 64)
+        if (_ctrlHasFan) {
+            String fLbl = "Fan: " + (d.fanMode.isEmpty() ? String("auto") : d.fanMode);
+            drawButton(44, 336, _ctrlHasSwing ? 346 : 712, 64,
+                       ConfigStore::sanitizeAscii(fLbl, 24).c_str(),
+                       COL_BG, COL_CYAN, COL_BORDER_OFF, true);
+        }
+        if (_ctrlHasSwing) {
+            String sLbl = "Swing: " + (d.swingMode.isEmpty() ? String("off") : d.swingMode);
+            drawButton(_ctrlHasFan ? 410 : 44, 336, _ctrlHasFan ? 346 : 712, 64,
+                       ConfigStore::sanitizeAscii(sLbl, 24).c_str(),
+                       COL_BG, COL_WARN, COL_BORDER_OFF, true);
+        }
+    } else if (d.kind == ControlKind::COVER) {
+        // --- COVER / MOTIONBLINDS CONTROL ---
+        drawButton(156, 98, 72, 58, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+        drawButton(572, 98, 72, 58, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+
+        redrawControlSliderOnly(d, false);
+        if (d.hasSecondary) {
+            redrawControlSliderOnly(d, true);
+        }
+
+        // Open / Stop / Close tactile buttons (y = 342, h = 66)
+        drawButton(44,  342, 224, 66, "OPEN (100%)",  COL_OK,         TFT_BLACK,     COL_OK,         true);
+        drawButton(288, 342, 224, 66, "STOP",         COL_WARN,       TFT_BLACK,     COL_WARN,       true);
+        drawButton(532, 342, 224, 66, "CLOSE (0%)",   COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    } else {
+        // --- SLIDER CONTROL (Light Dimmer / Fan / Number / Media Player) ---
+        drawButton(156, 98, 72, 58, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+        drawButton(572, 98, 72, 58, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+
+        redrawControlSliderOnly(d, false);
+        if (d.hasSecondary) {
+            redrawControlSliderOnly(d, true);
+        }
+
+        if (_ctrlIsMedia) {
+            drawButton(44,  342, 224, 66, "<< PREV",     COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+            drawButton(288, 342, 224, 66, d.active ? "PAUSE" : "PLAY", COL_CYAN, TFT_BLACK, COL_CYAN, true);
+            drawButton(532, 342, 224, 66, "NEXT >>",     COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+        } else if (d.domain == "light" || d.domain == "fan") {
+            drawButton(210, 342, 380, 66,
+                       d.active ? "TURN OFF" : "TURN ON",
+                       d.active ? COL_BORDER_OFF : COL_OK,
+                       d.active ? COL_WARN : TFT_BLACK,
+                       d.active ? COL_WARN : COL_OK,
+                       true);
+        }
+    }
+
+    drawToast();
+}
+
+// ============================================================================
+// On-Screen Tile Configurator (Touch & Configure any Slot)
+// ============================================================================
+static const uint16_t SWATCH_RGB[7] = {0xFD20, 0x05DF, 0x266B, 0xA25F, 0x3B5F, 0xF986, 0xF8B2};
+static const char *SWATCH_HEX[7]    = {"FD20", "05DF", "266B", "A25F", "3B5F", "F986", "F8B2"};
+static const char *FILTER_KEYS[6]   = {"all", "light", "cover", "climate", "switch", "sensor"};
+static const char *FILTER_LBLS[6]   = {"All", "Light", "Blind", "AC", "Sw", "Sens"};
+
+void DashboardUI::drawTileConfig(const TileConfigViewData &d) {
+    if (!_gfx) return;
+    _view = ScreenView::TILE_CONFIG;
+    _tcfgEntityCount = (uint8_t)min((size_t)5, d.visibleEntities.size());
+
+    char hdr[32];
+    snprintf(hdr, sizeof(hdr), "Configure Tile %d", (int)d.slot + 1);
+    drawSettingsHeader(hdr, "Save");
+    _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
+
+    // Left Card: Tile properties
+    _gfx->fillRoundRect(18, 76, 366, 354, 14, COL_CARD_OFF);
+    _gfx->drawRoundRect(18, 76, 366, 354, 14, COL_BORDER_OFF);
+
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    _gfx->drawString("Entity:", 32, 98);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setTextColor(COL_CYAN);
+    String eidShown = d.tile.entityId.isEmpty() ? "(tap entity on right)" : ConfigStore::sanitizeAscii(d.tile.entityId, 28);
+    _gfx->drawString(eidShown.c_str(), 32, 122);
+
+    // Label row
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    _gfx->drawString("Label:", 32, 162);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    String lblShown = d.tile.label.isEmpty() ? "(auto)" : ConfigStore::sanitizeAscii(d.tile.label, 16);
+    _gfx->drawString(lblShown.c_str(), 96, 162);
+    drawButton(284, 144, 86, 36, "Edit", COL_CYAN, TFT_BLACK, COL_CYAN);
+
+    // Card Type & Icon cycle buttons
+    String ctLbl = "Card: " + (d.tile.cardType.isEmpty() ? String("auto") : d.tile.cardType);
+    String icLbl = "Icon: " + (d.tile.icon.isEmpty() ? String("auto") : d.tile.icon);
+    drawButton(32,  196, 162, 44, ctLbl.c_str(), COL_BG, COL_CYAN, COL_BORDER_OFF);
+    drawButton(208, 196, 162, 44, icLbl.c_str(), COL_BG, COL_TEXT_MAIN, COL_BORDER_OFF);
+
+    // Color swatches (7 circles/buttons)
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    _gfx->drawString("Accent Color:", 32, 264);
+    String curCol = ConfigStore::colorNameToHex(d.tile.color);
+    curCol.toUpperCase();
+    for (int i = 0; i < 7; i++) {
+        int16_t sx = 32 + i * 49;
+        bool sel = (curCol == SWATCH_HEX[i]);
+        _gfx->fillRoundRect(sx, 282, 42, 42, 10, SWATCH_RGB[i]);
+        if (sel) {
+            _gfx->drawRoundRect(sx - 2, 280, 46, 46, 12, TFT_WHITE);
+            _gfx->drawRoundRect(sx - 1, 281, 44, 44, 11, TFT_WHITE);
+        }
+    }
+
+    // Clear & Save buttons
+    drawButton(32,  354, 160, 56, "Clear Tile", COL_BORDER_OFF, COL_ERR, COL_ERR);
+    drawButton(208, 354, 162, 56, "Save Tile",  COL_OK,         TFT_BLACK, COL_OK);
+
+    // Right Card: Live Home Assistant Entity Picker
+    _gfx->fillRoundRect(400, 76, 382, 354, 14, COL_CARD_OFF);
+    _gfx->drawRoundRect(400, 76, 382, 354, 14, COL_BORDER_OFF);
+
+    // 6 Domain Filter Tabs (y = 88, h = 34)
+    for (int i = 0; i < 6; i++) {
+        int16_t fx = 410 + i * 61;
+        bool active = (d.domainFilter == FILTER_KEYS[i]);
+        drawButton(fx, 86, 56, 34, FILTER_LBLS[i],
+                   active ? COL_CYAN : COL_BG,
+                   active ? TFT_BLACK : COL_TEXT_MUTED,
+                   active ? COL_CYAN : COL_BORDER_OFF);
+    }
+
+    // 5 Entity rows (y = 130 + i * 48)
+    if (_tcfgEntityCount == 0) {
+        _gfx->setTextDatum(middle_center);
+        _gfx->setFont(&fonts::FreeSans9pt7b);
+        _gfx->setTextColor(COL_TEXT_MUTED);
+        _gfx->drawString("No matching HA entities", 591, 246);
+    } else {
+        for (uint8_t i = 0; i < _tcfgEntityCount; i++) {
+            int16_t ry = 130 + i * 48;
+            bool sel = (d.visibleEntities[i].entityId == d.tile.entityId);
+            _gfx->fillRoundRect(412, ry, 358, 42, 8, sel ? 0x12A5 : COL_BG);
+            _gfx->drawRoundRect(412, ry, 358, 42, 8, sel ? COL_OK : COL_BORDER_OFF);
+
+            _gfx->setTextDatum(middle_left);
+            _gfx->setFont(&fonts::FreeSansBold9pt7b);
+            _gfx->setTextColor(COL_TEXT_MAIN);
+            String nm = ConfigStore::sanitizeAscii(d.visibleEntities[i].friendlyName, 22);
+            _gfx->drawString(nm.c_str(), 422, ry + 14);
+
+            _gfx->setFont(&fonts::Font0);
+            _gfx->setTextColor(COL_TEXT_MUTED);
+            String idSmall = ConfigStore::sanitizeAscii(d.visibleEntities[i].entityId, 34);
+            _gfx->drawString(idSmall.c_str(), 422, ry + 31);
+
+            _gfx->setTextDatum(middle_right);
+            _gfx->setFont(&fonts::FreeSans9pt7b);
+            _gfx->setTextColor(COL_CYAN);
+            String stShort = ConfigStore::sanitizeAscii(d.visibleEntities[i].state, 8);
+            _gfx->drawString(stShort.c_str(), 760, ry + 21);
+        }
+    }
+
+    // List pagination bar (y = 378, h = 40)
+    int totalPages = max(1, (d.totalMatches + 4) / 5);
+    char pgBuf[24];
+    snprintf(pgBuf, sizeof(pgBuf), "%d / %d (%d)", d.listPage + 1, totalPages, d.totalMatches);
+    drawButton(412, 378, 86, 40, "< Prev", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED);
+    _gfx->setTextDatum(middle_center);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    _gfx->drawString(pgBuf, 591, 398);
+    drawButton(684, 378, 86, 40, "Next >", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED);
+
+    drawToast();
+}
+
+// ============================================================================
 // On-Screen Touch Keyboard (800x480)
 // ============================================================================
 const char *DashboardUI::kbRowChars(int row) const {
@@ -1075,6 +1472,117 @@ HitResult DashboardUI::hitTest(int16_t x, int16_t y) const {
         return r;
     }
 
+    // 0b. Interactive Entity Control Modal (Cover / Climate / Slider)
+    if (_view == ScreenView::ENTITY_CONTROL) {
+        if (inRect(x, y, 0, 0, 150, BAR_H + 8)) { r.area = HitArea::CTRL_CLOSE; return r; }
+        if (inRect(x, y, SCREEN_W - 150, 0, 150, BAR_H + 8)) { r.area = HitArea::CTRL_OPEN_CONFIG; return r; }
+
+        // Primary Slider
+        int16_t s1y = (_ctrlKind == ControlKind::CLIMATE) ? 186 : 196;
+        if (inRect(x, y, 30, s1y - 10, 740, 78)) {
+            r.area = HitArea::CTRL_SLIDER1;
+            r.sliderFrac = constrain((float)(x - 44) / 712.0f, 0.0f, 1.0f);
+            return r;
+        }
+
+        if (_ctrlKind == ControlKind::CLIMATE) {
+            if (inRect(x, y, 168, 90, 82, 72)) { r.area = HitArea::CTRL_DEC; return r; }
+            if (inRect(x, y, 550, 90, 82, 72)) { r.area = HitArea::CTRL_INC; return r; }
+            // HVAC mode buttons
+            if (_ctrlHvacCount > 0 && y >= 258 && y <= 324) {
+                int16_t gap = 10;
+                int16_t bw = (712 - (_ctrlHvacCount - 1) * gap) / _ctrlHvacCount;
+                for (uint8_t i = 0; i < _ctrlHvacCount; i++) {
+                    int16_t bx = 44 + i * (bw + gap);
+                    if (x >= bx - 2 && x <= bx + bw + 2) {
+                        r.area = HitArea::CTRL_HVAC_MODE;
+                        r.index = (int8_t)i;
+                        return r;
+                    }
+                }
+            }
+            // Fan & Swing mode buttons
+            if (y >= 332 && y <= 406) {
+                if (_ctrlHasFan && _ctrlHasSwing) {
+                    if (inRect(x, y, 40, 332, 354, 72)) { r.area = HitArea::CTRL_FAN_CYCLE; return r; }
+                    if (inRect(x, y, 406, 332, 354, 72)) { r.area = HitArea::CTRL_SWING_CYCLE; return r; }
+                } else if (_ctrlHasFan && inRect(x, y, 40, 332, 720, 72)) {
+                    r.area = HitArea::CTRL_FAN_CYCLE; return r;
+                } else if (_ctrlHasSwing && inRect(x, y, 40, 332, 720, 72)) {
+                    r.area = HitArea::CTRL_SWING_CYCLE; return r;
+                }
+            }
+            return r;
+        }
+
+        // Cover or Slider
+        if (inRect(x, y, 148, 90, 88, 72)) { r.area = HitArea::CTRL_DEC; return r; }
+        if (inRect(x, y, 564, 90, 88, 72)) { r.area = HitArea::CTRL_INC; return r; }
+
+        if (_ctrlHasSecondary && inRect(x, y, 30, 264, 740, 70)) {
+            r.area = HitArea::CTRL_SLIDER2;
+            r.sliderFrac = constrain((float)(x - 44) / 712.0f, 0.0f, 1.0f);
+            return r;
+        }
+
+        if (_ctrlKind == ControlKind::COVER || _ctrlIsMedia) {
+            if (inRect(x, y, 40,  338, 232, 74)) { r.area = HitArea::CTRL_BTN_A; return r; }
+            if (inRect(x, y, 284, 338, 232, 74)) { r.area = HitArea::CTRL_BTN_B; return r; }
+            if (inRect(x, y, 528, 338, 232, 74)) { r.area = HitArea::CTRL_BTN_C; return r; }
+        } else {
+            if (inRect(x, y, 204, 338, 392, 74)) { r.area = HitArea::CTRL_BTN_A; return r; }
+        }
+        return r;
+    }
+
+    // 0c. On-Screen Tile Configurator
+    if (_view == ScreenView::TILE_CONFIG) {
+        if (inRect(x, y, 0, 0, 150, BAR_H + 8)) { r.area = HitArea::TCFG_CLOSE; return r; }
+        if (inRect(x, y, SCREEN_W - 150, 0, 150, BAR_H + 8)) { r.area = HitArea::TCFG_SAVE; return r; }
+
+        if (inRect(x, y, 278, 140, 98,  46)) { r.area = HitArea::TCFG_EDIT_LABEL; return r; }
+        if (inRect(x, y, 28,  192, 170, 52)) { r.area = HitArea::TCFG_CYCLE_CARD; return r; }
+        if (inRect(x, y, 204, 192, 170, 52)) { r.area = HitArea::TCFG_CYCLE_ICON; return r; }
+
+        // 7 color swatches
+        if (y >= 276 && y <= 332) {
+            for (int i = 0; i < 7; i++) {
+                int16_t sx = 32 + i * 49;
+                if (x >= sx - 3 && x <= sx + 45) {
+                    r.area = HitArea::TCFG_PICK_COLOR;
+                    r.index = (int8_t)i;
+                    return r;
+                }
+            }
+        }
+        if (inRect(x, y, 28,  350, 168, 64)) { r.area = HitArea::TCFG_CLEAR; return r; }
+        if (inRect(x, y, 204, 350, 170, 64)) { r.area = HitArea::TCFG_SAVE; return r; }
+
+        // 6 domain filter tabs
+        if (y >= 82 && y <= 126) {
+            for (int i = 0; i < 6; i++) {
+                int16_t fx = 410 + i * 61;
+                if (x >= fx - 2 && x <= fx + 58) {
+                    r.area = HitArea::TCFG_FILTER;
+                    r.index = (int8_t)i;
+                    return r;
+                }
+            }
+        }
+        // 5 entity rows
+        for (uint8_t i = 0; i < _tcfgEntityCount; i++) {
+            int16_t ry = 130 + i * 48;
+            if (inRect(x, y, 408, ry - 2, 366, 46)) {
+                r.area = HitArea::TCFG_PICK_ENTITY;
+                r.index = (int8_t)i;
+                return r;
+            }
+        }
+        if (inRect(x, y, 408, 374, 96, 48)) { r.area = HitArea::TCFG_PAGE_PREV; return r; }
+        if (inRect(x, y, 680, 374, 96, 48)) { r.area = HitArea::TCFG_PAGE_NEXT; return r; }
+        return r;
+    }
+
     // 1. Keyboard mode
     if (_view == ScreenView::KEYBOARD) {
         if (inRect(x, y, 550, 4, 118, 56)) { r.area = HitArea::KB_CANCEL; return r; }
@@ -1190,10 +1698,8 @@ HitResult DashboardUI::hitTest(int16_t x, int16_t y) const {
         int16_t tx = TILE_X[i % TILE_COLS];
         int16_t ty = TILE_Y[i / TILE_COLS];
         if (x >= tx - 4 && x <= tx + TILE_W + 4 && y >= ty - 4 && y <= ty + TILE_H + 4) {
-            if (_tiles[i].defined) {
-                r.area = HitArea::TILE;
-                r.index = (int8_t)i;
-            }
+            r.area = _tiles[i].defined ? HitArea::TILE : HitArea::TILE_EMPTY;
+            r.index = (int8_t)i;
             return r;
         }
     }

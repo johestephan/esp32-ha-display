@@ -171,7 +171,11 @@ static const char WEB_HTML[] PROGMEM = R"rawliteral(<!doctype html>
 let state = { config: { ha_url:'', pages:[{title:'Home',tiles:[]}] }, entities: [], connected: false, status_msg: '' };
 let curPage = 0;
 
-const ICONS = ['light','switch','scene','climate','media','sensor','lock','fan','temp','power','home'];
+const ICONS = ['light','cover','climate','switch','scene','media','sensor','lock','fan','temp','power','home'];
+const CARD_TYPES = [
+  ['auto','Auto'], ['slider','Slider'], ['toggle','Toggle'],
+  ['cover','Blinds/Cover'], ['climate','Airco/Climate'], ['sensor','Sensor']
+];
 const COLORS = [
   ['FD20','Amber'], ['05DF','Cyan'], ['266B','Green'], ['A25F','Purple'],
   ['3B5F','Blue'], ['F986','Red'], ['F8B2','Pink'], ['FFFF','White']
@@ -240,12 +244,15 @@ function renderPages() {
   const tiles = pages[curPage].tiles || [];
   let html = '';
   for (let i = 0; i < 8; i++) {
-    const t = tiles[i] || { entity_id:'', label:'', icon:'light', color:'FD20' };
+    const t = tiles[i] || { entity_id:'', label:'', icon:'light', color:'FD20', card_type:'auto' };
     html += `<div class="tile-ed">
       <h4><span>Tile ${i+1}</span><button class="sec" style="padding:2px 8px;font-size:11px;" onclick="testTap(${i})">Tap</button></h4>
-      <input list="entityList" placeholder="entity_id (e.g. light.living_room)" value="${t.entity_id||''}" onchange="setTile(${i},'entity_id',this.value)">
+      <input list="entityList" placeholder="entity_id (e.g. cover.living_blind)" value="${t.entity_id||''}" onchange="setTile(${i},'entity_id',this.value)">
       <input placeholder="Custom label (optional)" value="${t.label||''}" onchange="setTile(${i},'label',this.value)">
       <div class="row">
+        <select style="flex:1" onchange="setTile(${i},'card_type',this.value)">
+          ${CARD_TYPES.map(([k,nm]) => `<option value="${k}" ${(t.card_type||'auto')===k?'selected':''}>${nm}</option>`).join('')}
+        </select>
         <select style="flex:1" onchange="setTile(${i},'icon',this.value)">
           ${ICONS.map(ic => `<option value="${ic}" ${t.icon===ic?'selected':''}>${ic}</option>`).join('')}
         </select>
@@ -265,7 +272,7 @@ function deletePage() { if (state.config.pages.length <= 1) return; state.config
 
 function setTile(idx, key, val) {
   const tiles = state.config.pages[curPage].tiles;
-  while (tiles.length <= idx) tiles.push({entity_id:'', label:'', icon:'light', color:'FD20'});
+  while (tiles.length <= idx) tiles.push({entity_id:'', label:'', icon:'light', color:'FD20', card_type:'auto'});
   tiles[idx][key] = val.trim();
 }
 
@@ -502,6 +509,7 @@ void WebConfigServer::handleStatus() {
             tObj["label"]     = p.tiles[i].label;
             tObj["icon"]      = p.tiles[i].icon;
             tObj["color"]     = p.tiles[i].color;
+            tObj["card_type"] = p.tiles[i].cardType.isEmpty() ? "auto" : p.tiles[i].cardType;
         }
     }
 
@@ -671,6 +679,7 @@ void WebConfigServer::handleSavePages() {
                     tc.label    = tObj["label"]     | "";
                     tc.icon     = tObj["icon"]      | "";
                     tc.color    = tObj["color"]     | "";
+                    tc.cardType = tObj["card_type"] | "auto";
                     pc.tiles.push_back(tc);
                 }
             }
@@ -701,6 +710,7 @@ void WebConfigServer::handleAutoFill() {
             tObj["label"]     = p.tiles[i].label;
             tObj["icon"]      = p.tiles[i].icon;
             tObj["color"]     = p.tiles[i].color;
+            tObj["card_type"] = p.tiles[i].cardType.isEmpty() ? "auto" : p.tiles[i].cardType;
         }
     }
     sendJson(doc);

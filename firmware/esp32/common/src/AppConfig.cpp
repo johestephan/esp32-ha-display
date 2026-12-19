@@ -98,6 +98,7 @@ bool ConfigStore::load(AppConfig &cfg) {
                     tc.label    = tObj["label"]     | "";
                     tc.icon     = tObj["icon"]      | "";
                     tc.color    = tObj["color"]     | "";
+                    tc.cardType = tObj["card_type"] | "auto";
                     pc.tiles.push_back(tc);
                 }
             }
@@ -140,6 +141,7 @@ bool ConfigStore::save(const AppConfig &cfg) {
             tObj["label"]     = t.label;
             tObj["icon"]      = t.icon;
             tObj["color"]     = t.color;
+            tObj["card_type"] = t.cardType.isEmpty() ? "auto" : t.cardType;
         }
     }
 
@@ -221,7 +223,9 @@ void ConfigStore::domainDefaults(const String &domain, String &iconOut, String &
     if (domain == "fan")           { iconOut = "fan";     colorOut = "05DF"; return; }
     if (domain == "media_player")  { iconOut = "media";   colorOut = "3B5F"; return; }
     if (domain == "lock")          { iconOut = "lock";    colorOut = "F986"; return; }
-    if (domain == "cover")         { iconOut = "home";    colorOut = "3B5F"; return; }
+    if (domain == "cover")         { iconOut = "cover";   colorOut = "3B5F"; return; }
+    if (domain == "number")        { iconOut = "sensor";  colorOut = "05DF"; return; }
+    if (domain == "input_number")  { iconOut = "sensor";  colorOut = "05DF"; return; }
     if (domain == "sensor")        { iconOut = "sensor";  colorOut = "05DF"; return; }
     if (domain == "binary_sensor") { iconOut = "sensor";  colorOut = "266B"; return; }
     if (domain == "weather")       { iconOut = "temp";    colorOut = "05DF"; return; }

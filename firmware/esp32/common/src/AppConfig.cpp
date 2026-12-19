@@ -29,6 +29,8 @@ void ConfigStore::ensureValidPages(AppConfig &cfg) {
     if (cfg.brightness > 100) {
         cfg.brightness = 85;
     }
+    if (cfg.dndStartHour > 23) cfg.dndStartHour = 22;
+    if (cfg.dndEndHour > 23)   cfg.dndEndHour = 7;
     if (cfg.umNodeName.isEmpty()) {
         cfg.umNodeName = "CrowPanel-7";
     }
@@ -75,6 +77,11 @@ bool ConfigStore::load(AppConfig &cfg) {
     cfg.tzPosix       = doc["tz_posix"]  | "CET-1CEST,M3.5.0,M10.5.0/3";
     cfg.brightness      = doc["brightness"] | 85;
     cfg.dimTimeoutSec   = doc["dim_timeout"] | 0;
+    cfg.sleepTurnOff    = doc["sleep_off"] | false;
+    cfg.dndEnabled      = doc["dnd_enabled"] | false;
+    cfg.dndSchedule     = doc["dnd_schedule"] | false;
+    cfg.dndStartHour    = doc["dnd_start_h"] | 22;
+    cfg.dndEndHour      = doc["dnd_end_h"] | 7;
     cfg.umEnabled       = doc["um_enabled"] | true;
     cfg.umNodeName      = doc["um_node_name"] | "CrowPanel-7";
     cfg.umChannel       = doc["um_channel"] | 1;
@@ -121,6 +128,11 @@ bool ConfigStore::save(const AppConfig &cfg) {
     doc["tz_posix"]    = cfg.tzPosix;
     doc["brightness"]       = cfg.brightness;
     doc["dim_timeout"]      = cfg.dimTimeoutSec;
+    doc["sleep_off"]        = cfg.sleepTurnOff;
+    doc["dnd_enabled"]      = cfg.dndEnabled;
+    doc["dnd_schedule"]     = cfg.dndSchedule;
+    doc["dnd_start_h"]      = cfg.dndStartHour;
+    doc["dnd_end_h"]        = cfg.dndEndHour;
     doc["um_enabled"]       = cfg.umEnabled;
     doc["um_node_name"]     = cfg.umNodeName;
     doc["um_channel"]       = cfg.umChannel;

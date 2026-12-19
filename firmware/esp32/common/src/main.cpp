@@ -63,9 +63,11 @@ static EntityControlData ctrlData;
 static TileConfigViewData tcfgData;
 static bool draggingSlider = false;
 static bool draggingSecondary = false;
+static bool draggingDeviceBri = false;
 static unsigned long lastDragDrawMs = 0;
 
-static const uint16_t UM_INTERVAL_STEPS[] = {15, 30, 60, 120, 300, 600};
+static const uint16_t UM_INTERVAL_STEPS[]  = {15, 30, 60, 120, 300, 600};
+static const uint16_t SLEEP_TIMEOUT_STEPS[] = {0, 30, 60, 120, 300, 900, 1800};
 static const char *CARD_TYPE_LIST[] = {"auto", "slider", "toggle", "cover", "climate", "sensor"};
 static const char *ICON_LIST[]      = {"light", "cover", "climate", "switch", "scene", "media", "sensor", "lock", "fan", "temp", "power", "home"};
 static const char *SWATCH_HEX_LIST[] = {"FD20", "05DF", "266B", "A25F", "3B5F", "F986", "F8B2"};
@@ -102,6 +104,27 @@ static uint8_t getHaStatusCode() {
     return 0;
 }
 
+static bool isDndActiveNow() {
+    if (cfg.dndEnabled) return true;
+    if (!cfg.dndSchedule) return false;
+    struct tm tmNow;
+    if (!getLocalTime(&tmNow, 5)) return false;
+    uint8_t h = (uint8_t)tmNow.tm_hour;
+    if (cfg.dndStartHour == cfg.dndEndHour) return false;
+    if (cfg.dndStartHour < cfg.dndEndHour) {
+        return (h >= cfg.dndStartHour && h < cfg.dndEndHour);
+    }
+    // Overnight window (e.g. 22:00 -> 07:00)
+    return (h >= cfg.dndStartHour || h < cfg.dndEndHour);
+}
+
+static uint8_t effectiveActiveBrightness() {
+    if (isDndActiveNow()) {
+        return min(cfg.brightness, (uint8_t)25);
+    }
+    return cfg.brightness;
+}
+
 static SettingsViewData buildSettingsData() {
     SettingsViewData d;
     d.wifiConnected  = (WiFi.status() == WL_CONNECTED);
@@ -121,6 +144,15 @@ static SettingsViewData buildSettingsData() {
     d.haEntityCount  = (uint32_t)ha.states().size();
 
     d.mesh           = meshNode.getStatus();
+
+    d.brightness     = cfg.brightness;
+    d.dimTimeoutSec  = cfg.dimTimeoutSec;
+    d.sleepTurnOff   = cfg.sleepTurnOff;
+    d.dndEnabled     = cfg.dndEnabled;
+    d.dndSchedule    = cfg.dndSchedule;
+    d.dndActiveNow   = isDndActiveNow();
+    d.dndStartHour   = cfg.dndStartHour;
+    d.dndEndHour     = cfg.dndEndHour;
     return d;
 }
 
@@ -134,7 +166,9 @@ static void refreshHeader() {
     snprintf(pStr, sizeof(pStr), "%d/%d", currentPage + 1, (int)cfg.pages.size());
     String clk = getClockString();
     strncpy(lastClockStr, clk.c_str(), sizeof(lastClockStr) - 1);
-    ui.setHeader(getHaStatusCode(), title.c_str(), pStr, clk.c_str(), hw.getBrightness());
+    bool wifiOk = (WiFi.status() == WL_CONNECTED);
+    ui.setHeader(getHaStatusCode(), title.c_str(), pStr, clk.c_str(), hw.getBrightness(),
+                 wifiOk, wifiOk ? WiFi.RSSI() : -100, isDndActiveNow());
 }
 
 static void redrawCurrentSettingsView() {
@@ -151,6 +185,9 @@ static void redrawCurrentSettingsView() {
             break;
         case ScreenView::SETTINGS_UM:
             ui.drawSettingsUM(d);
+            break;
+        case ScreenView::SETTINGS_DEVICE:
+            ui.drawSettingsDevice(d);
             break;
         default:
             break;
@@ -850,6 +887,92 @@ static void handleTouch(int16_t x, int16_t y) {
             ui.drawSettingsUM(d);
             break;
         }
+        case HitArea::MENU_DEVICE: {
+            SettingsViewData d = buildSettingsData();
+            ui.drawSettingsDevice(d);
+            break;
+        }
+
+        // --- Subsetting 4: Device Settings (Brightness, Sleep, DnD) ---
+        case HitArea::DEV_BRI_SLIDER: {
+            draggingDeviceBri = true;
+            uint8_t b = (uint8_t)constrain((int)roundf(5.0f + hit.sliderFrac * 95.0f), 5, 100);
+            cfg.brightness = b;
+            hw.setBrightness(cfg.brightness);
+            ui.redrawDeviceBrightnessOnly(cfg.brightness);
+            break;
+        }
+        case HitArea::DEV_BRI_DEC:
+        case HitArea::DEV_BRI_INC: {
+            int nb = (int)cfg.brightness + ((hit.area == HitArea::DEV_BRI_INC) ? 10 : -10);
+            cfg.brightness = (uint8_t)constrain(nb, 5, 100);
+            hw.setBrightness(cfg.brightness);
+            ConfigStore::save(cfg);
+            ui.redrawDeviceBrightnessOnly(cfg.brightness);
+            break;
+        }
+        case HitArea::DEV_SLEEP_DEC:
+        case HitArea::DEV_SLEEP_INC: {
+            int nSteps = (int)(sizeof(SLEEP_TIMEOUT_STEPS) / sizeof(SLEEP_TIMEOUT_STEPS[0]));
+            int cur = 0;
+            for (int i = 0; i < nSteps; i++) {
+                if (cfg.dimTimeoutSec <= SLEEP_TIMEOUT_STEPS[i]) { cur = i; break; }
+            }
+            cur = constrain(cur + ((hit.area == HitArea::DEV_SLEEP_INC) ? 1 : -1), 0, nSteps - 1);
+            cfg.dimTimeoutSec = SLEEP_TIMEOUT_STEPS[cur];
+            ConfigStore::save(cfg);
+            redrawCurrentSettingsView();
+            break;
+        }
+        case HitArea::DEV_SLEEP_MODE:
+            cfg.sleepTurnOff = !cfg.sleepTurnOff;
+            ConfigStore::save(cfg);
+            redrawCurrentSettingsView();
+            break;
+
+        case HitArea::DEV_SLEEP_NOW:
+            screenDimmed = true;
+            hw.setBrightness(cfg.sleepTurnOff ? 0 : 10);
+            break;
+
+        case HitArea::DEV_REBOOT:
+            ui.setToast("Rebooting...", DashboardUI::COL_ERR);
+            delay(250);
+            ESP.restart();
+            break;
+
+        case HitArea::DEV_DND_TOGGLE:
+            cfg.dndEnabled = !cfg.dndEnabled;
+            ConfigStore::save(cfg);
+            hw.setBrightness(effectiveActiveBrightness());
+            ui.setToast(cfg.dndEnabled ? "Do Not Disturb: ON" : "Do Not Disturb: OFF",
+                        cfg.dndEnabled ? DashboardUI::COL_PURPLE : DashboardUI::COL_OK,
+                        getWebUrl().c_str());
+            redrawCurrentSettingsView();
+            break;
+
+        case HitArea::DEV_DND_SCHED:
+            cfg.dndSchedule = !cfg.dndSchedule;
+            ConfigStore::save(cfg);
+            hw.setBrightness(effectiveActiveBrightness());
+            redrawCurrentSettingsView();
+            break;
+
+        case HitArea::DEV_DND_START_DEC:
+        case HitArea::DEV_DND_START_INC:
+            cfg.dndStartHour = (uint8_t)((cfg.dndStartHour + ((hit.area == HitArea::DEV_DND_START_INC) ? 1 : 23)) % 24);
+            ConfigStore::save(cfg);
+            hw.setBrightness(effectiveActiveBrightness());
+            redrawCurrentSettingsView();
+            break;
+
+        case HitArea::DEV_DND_END_DEC:
+        case HitArea::DEV_DND_END_INC:
+            cfg.dndEndHour = (uint8_t)((cfg.dndEndHour + ((hit.area == HitArea::DEV_DND_END_INC) ? 1 : 23)) % 24);
+            ConfigStore::save(cfg);
+            hw.setBrightness(effectiveActiveBrightness());
+            redrawCurrentSettingsView();
+            break;
 
         // --- Subsetting 1: Set Wi-Fi ---
         case HitArea::WIFI_EDIT_SSID:
@@ -1274,14 +1397,15 @@ static void handleTouch(int16_t x, int16_t y) {
         // --- Full-screen 112 Emergency Acknowledge / Dismiss ---
         case HitArea::EMERGENCY_DISMISS: {
             ui.clearEmergencyView();
-            hw.setBrightness(cfg.brightness);
+            hw.setBrightness(effectiveActiveBrightness());
             SettingsViewData d = buildSettingsData();
             switch (emergencyReturnView) {
-                case ScreenView::SETTINGS_MENU: ui.drawSettingsMenu(d); break;
-                case ScreenView::SETTINGS_WIFI: ui.drawSettingsWifi(d, wifiScanList, false); break;
-                case ScreenView::SETTINGS_HA:   ui.drawSettingsHA(d); break;
-                case ScreenView::SETTINGS_UM:   ui.drawSettingsUM(d); break;
-                default:                        refreshFullScreen(true); break;
+                case ScreenView::SETTINGS_MENU:   ui.drawSettingsMenu(d); break;
+                case ScreenView::SETTINGS_WIFI:   ui.drawSettingsWifi(d, wifiScanList, false); break;
+                case ScreenView::SETTINGS_HA:     ui.drawSettingsHA(d); break;
+                case ScreenView::SETTINGS_UM:     ui.drawSettingsUM(d); break;
+                case ScreenView::SETTINGS_DEVICE: ui.drawSettingsDevice(d); break;
+                default:                          refreshFullScreen(true); break;
             }
             ui.setToast("112 Emergency alert acknowledged", DashboardUI::COL_WARN, getWebUrl().c_str());
             break;
@@ -1401,12 +1525,14 @@ void setup() {
     ui.begin(&hw.gfx);
     lastActivityMs = millis();
 
-    // UniversalMesh incoming callback (Channel 112 ALWAYS preempts as full-screen Emergency Alert!)
+    // UniversalMesh incoming callback (Channel 112 ALWAYS preempts as full-screen Emergency Alert,
+    // even during Sleep or DnD! Non-emergency mesh toasts are muted during DnD.)
     meshNode.setIncomingCallback([](bool is112, const char *fromMac, const char *ch, const char *text) {
         if (is112) {
             showEmergency112Alert(fromMac, text);
             return;
         }
+        if (isDndActiveNow()) return;
         char banner[88];
         snprintf(banner, sizeof(banner), "Mesh[%s]: %s", ch, text);
         ui.setToast(banner, DashboardUI::COL_PURPLE, getWebUrl().c_str());
@@ -1443,9 +1569,12 @@ void setup() {
     wcb.onDeviceSaved = []() {
         screenDimmed = false;
         lastActivityMs = millis();
-        hw.setBrightness(cfg.brightness);
+        hw.setBrightness(effectiveActiveBrightness());
         configTzTime(cfg.tzPosix.c_str(), "pool.ntp.org", "time.nist.gov");
         refreshHeader();
+        if (ui.currentView() == ScreenView::SETTINGS_DEVICE || ui.currentView() == ScreenView::SETTINGS_MENU) {
+            redrawCurrentSettingsView();
+        }
         ui.setToast("Display settings applied", DashboardUI::COL_OK, getWebUrl().c_str());
     };
     wcb.onConnectionSaved = []() {
@@ -1542,11 +1671,22 @@ void loop() {
         ha.loop();
     }
 
-    // Update NTP clock in header when minute changes
+    // Update NTP clock, Wi-Fi signal icon, and scheduled DnD state every 5s
+    static bool prevDndState = false;
+    static int prevWifiBars = -1;
     if (millis() - lastClockCheckMs >= 5000) {
         lastClockCheckMs = millis();
         String clk = getClockString();
-        if (clk != lastClockStr) {
+        bool dndNow = isDndActiveNow();
+        int barsNow = !wifiNow ? 0 : ((WiFi.RSSI() > -62) ? 3 : ((WiFi.RSSI() > -75) ? 2 : 1));
+        if (dndNow != prevDndState) {
+            prevDndState = dndNow;
+            if (!screenDimmed && ui.currentView() != ScreenView::EMERGENCY_112) {
+                hw.setBrightness(effectiveActiveBrightness());
+            }
+        }
+        if (clk != lastClockStr || barsNow != prevWifiBars) {
+            prevWifiBars = barsNow;
             refreshHeader();
         }
     }
@@ -1557,11 +1697,11 @@ void loop() {
         redrawCurrentSettingsView();
     }
 
-    // Auto-dim check
-    if (cfg.dimTimeoutSec > 0 && !screenDimmed) {
+    // Auto-sleep / auto-dim check (never sleeps during an active 112 Emergency Alert!)
+    if (cfg.dimTimeoutSec > 0 && !screenDimmed && ui.currentView() != ScreenView::EMERGENCY_112) {
         if (millis() - lastActivityMs >= (unsigned long)cfg.dimTimeoutSec * 1000UL) {
             screenDimmed = true;
-            hw.setBrightness(10);
+            hw.setBrightness(cfg.sleepTurnOff ? 0 : 10);
         }
     }
 
@@ -1586,7 +1726,7 @@ void loop() {
 
             if (screenDimmed) {
                 screenDimmed = false;
-                hw.setBrightness(cfg.brightness);
+                hw.setBrightness(effectiveActiveBrightness());
                 ui.setToast("Screen awake", DashboardUI::COL_CYAN, getWebUrl().c_str());
                 longPressFired = true; // consume wake touch
             } else if (ui.currentView() == ScreenView::DASHBOARD) {
@@ -1604,7 +1744,17 @@ void loop() {
             }
         } else {
             // Touch held down
-            if (draggingSlider && ui.currentView() == ScreenView::ENTITY_CONTROL &&
+            if (draggingDeviceBri && ui.currentView() == ScreenView::SETTINGS_DEVICE &&
+                millis() - lastDragDrawMs >= 35) {
+                lastDragDrawMs = millis();
+                float frac = constrain((float)(pt.x - 38) / 594.0f, 0.0f, 1.0f);
+                uint8_t b = (uint8_t)constrain((int)roundf(5.0f + frac * 95.0f), 5, 100);
+                if (b != cfg.brightness) {
+                    cfg.brightness = b;
+                    hw.setBrightness(cfg.brightness);
+                    ui.redrawDeviceBrightnessOnly(cfg.brightness);
+                }
+            } else if (draggingSlider && ui.currentView() == ScreenView::ENTITY_CONTROL &&
                 millis() - lastDragDrawMs >= 35) {
                 lastDragDrawMs = millis();
                 float frac = constrain((float)(pt.x - 44) / 712.0f, 0.0f, 1.0f);
@@ -1641,7 +1791,10 @@ void loop() {
         }
     } else {
         if (wasPressed) {
-            if (draggingSlider) {
+            if (draggingDeviceBri) {
+                draggingDeviceBri = false;
+                ConfigStore::save(cfg);
+            } else if (draggingSlider) {
                 bool sec = draggingSecondary;
                 draggingSlider = false;
                 draggingSecondary = false;

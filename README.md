@@ -51,10 +51,11 @@ Licensed under the **Apache License 2.0** (see [LICENSE](LICENSE)).
     * **Dimmers, Fans, Media & Numbers (`light`, `fan`, `media_player`, `number`, `input_number`):** Inline level bar; short tap toggles lights/fans (or set `card_type = slider` to open the slider directly), long-press (~0.5s) opens draggable **Brightness / Color Temp / Speed / Volume Slider** modal.
     * **Touch-to-Configure (`Tile Configurator`):** Tap any empty `+` tile, long-press any tile, or tap **Config** inside any control modal to pick an HA entity (with domain filter tabs), edit label, choose card type (`auto`, `slider`, `toggle`, `cover`, `climate`, `sensor`), icon, and accent color directly on screen.
   * Flicker-free PSRAM-sprite rendering with LovyanGFX, vector icons, NTP clock, page navigation, brightness cycle button, and auto-dim wake-on-touch.
-* **On-Screen Touch Settings (Gear Icon)**
+* **On-Screen Touch Settings (Gear Icon — 2×2 Menu)**
   * **Set Wi-Fi:** Scan nearby Wi-Fi networks, tap to pick an SSID, type password via the built-in 800×480 touch keyboard, reconnect, or start the Setup AP.
   * **Set Home Assistant:** Edit HA URL/Token, reconnect, or auto-fill 4×2 tile pages directly from HA entities.
   * **Set UniversalMesh:** Toggle Sensor Node mode (**enabled by default**), configure **Mesh Channel** (`"1"` public or custom encrypted channel), **Encryption Salt** & **Network Key** (`lowsecc` AES-128-CTR), edit node name, adjust telemetry interval & RF fallback channel, scan Wijks, send telemetry immediately, and view live MAC / Home Wijk / Hash / CPU temp / TX / RX / 112 counters.
+  * **Device Settings:** Live draggable **Brightness** slider (`5–100%`), **Screen Sleep** timeout (`Never` / `30s`–`30m`) with **Dim (10%)** or **Screen Off (0%)** action + **Sleep Now** & **Reboot**, and **Do Not Disturb (DnD)** manual toggle + **Quiet Hours Schedule** (mutes non-emergency toasts and dims display; Channel 112 emergency alerts always override Sleep & DnD).
 * **UniversalMesh v2 Sensor Node & Always-On 112 Emergency Alerts**
   * Linked to [johestephan/UniversalMesh](https://github.com/johestephan/UniversalMesh) (`UM_ROLE_SENSOR`).
   * Automatically aligns its ESP-NOW channel with the active Wi-Fi channel, registers with the local Wijk, and periodically transmits sensor telemetry (`cpu_temp`, `rssi`, `bri`, `ha`, `uptime`, `heap`).

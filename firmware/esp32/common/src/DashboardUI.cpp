@@ -37,9 +37,13 @@ uint16_t DashboardUI::parseHex16(const char *s, uint16_t fallback) {
 }
 
 void DashboardUI::setHeader(uint8_t haStatus, const char *title, const char *pageStr,
-                            const char *clockStr, uint8_t brightnessPct) {
+                            const char *clockStr, uint8_t brightnessPct,
+                            bool wifiConnected, int32_t wifiRssi, bool dndActive) {
     _haStatus = haStatus;
     _brightnessPct = brightnessPct;
+    _wifiConnected = wifiConnected;
+    _wifiRssi = wifiRssi;
+    _dndActive = dndActive;
     if (title) {
         strncpy(_pageTitle, title, sizeof(_pageTitle) - 1);
         _pageTitle[sizeof(_pageTitle) - 1] = '\0';
@@ -62,6 +66,8 @@ void DashboardUI::setHeader(uint8_t haStatus, const char *title, const char *pag
         drawSettingsHeader("Set Home Assistant");
     } else if (_view == ScreenView::SETTINGS_UM) {
         drawSettingsHeader("Set UniversalMesh");
+    } else if (_view == ScreenView::SETTINGS_DEVICE) {
+        drawSettingsHeader("Device Settings");
     }
 }
 
@@ -124,6 +130,29 @@ void DashboardUI::drawWifiIcon(LovyanGFX &c, int16_t cx, int16_t cy, uint16_t fg
     c.drawArc(cx, cy + 16, 20, 23, 225, 315, fg);
     c.drawArc(cx, cy + 16, 29, 32, 225, 315, fg);
     (void)bg;
+}
+
+void DashboardUI::drawMiniWifiIcon(LovyanGFX &c, int16_t cx, int16_t cy, bool connected, int32_t rssi) {
+    int16_t baseY = cy + 9;
+    if (!connected) {
+        c.fillCircle(cx, baseY, 2, COL_ERR);
+        c.drawArc(cx, baseY, 6, 8, 225, 315, COL_BORDER_OFF);
+        c.drawArc(cx, baseY, 11, 13, 225, 315, COL_BORDER_OFF);
+        c.drawArc(cx, baseY, 16, 18, 225, 315, COL_BORDER_OFF);
+        c.drawWideLine(cx - 12, cy - 9, cx + 12, cy + 11, 2, COL_ERR);
+        return;
+    }
+    int bars = (rssi > -62) ? 3 : ((rssi > -75) ? 2 : 1);
+    uint16_t col = (bars == 3) ? COL_OK : ((bars == 2) ? COL_CYAN : COL_WARN);
+    c.fillCircle(cx, baseY, 2, col);
+    c.drawArc(cx, baseY, 6,  8,  225, 315, (bars >= 1) ? col : COL_BORDER_OFF);
+    c.drawArc(cx, baseY, 11, 13, 225, 315, (bars >= 2) ? col : COL_BORDER_OFF);
+    c.drawArc(cx, baseY, 16, 18, 225, 315, (bars >= 3) ? col : COL_BORDER_OFF);
+}
+
+void DashboardUI::drawMoonIcon(LovyanGFX &c, int16_t cx, int16_t cy, int16_t r, uint16_t fg, uint16_t bg) {
+    c.fillCircle(cx, cy, r, fg);
+    c.fillCircle(cx + (r * 45) / 100, cy - (r * 25) / 100, (r * 82) / 100, bg);
 }
 
 void DashboardUI::drawMeshIcon(LovyanGFX &c, int16_t cx, int16_t cy, uint16_t fg) {
@@ -269,17 +298,23 @@ void DashboardUI::drawHeader(int8_t navHighlight) {
 
     // Status dot
     uint16_t dotCol = (_haStatus == 2) ? COL_OK : ((_haStatus == 1) ? COL_WARN : COL_ERR);
-    _headerSpr.fillCircle(24, BAR_H / 2, 9, dotCol);
+    _headerSpr.fillCircle(22, BAR_H / 2, 8, dotCol);
 
-    // Page title (clipped cleanly before clock at x=314)
+    // Page title (clipped cleanly before clock at x=278)
     _headerSpr.setFont(&fonts::FreeSansBold12pt7b);
-    drawClippedText(_headerSpr, _pageTitle, 44, BAR_H / 2, 260, middle_left, COL_TEXT_MAIN);
+    drawClippedText(_headerSpr, _pageTitle, 40, BAR_H / 2, 224, middle_left, COL_TEXT_MAIN);
 
-    // Clock
+    // Clock (center-left at x=330)
     _headerSpr.setFont(&fonts::FreeSansBold18pt7b);
     _headerSpr.setTextDatum(middle_center);
     _headerSpr.setTextColor(COL_CYAN);
-    _headerSpr.drawString(_clockStr, 366, BAR_H / 2 + 1);
+    _headerSpr.drawString(_clockStr, 330, BAR_H / 2 + 1);
+
+    // Live Wi-Fi signal indicator (x=408) + optional DnD moon indicator (x=444)
+    drawMiniWifiIcon(_headerSpr, _dndActive ? 406 : 424, BAR_H / 2 + 1, _wifiConnected, _wifiRssi);
+    if (_dndActive) {
+        drawMoonIcon(_headerSpr, 444, BAR_H / 2, 10, COL_PURPLE, COL_BAR);
+    }
 
     // Settings gear button
     uint16_t setBg = (navHighlight == 3) ? COL_CYAN : COL_BG;
@@ -554,83 +589,110 @@ void DashboardUI::drawSetupScreen(bool apMode, const char *apSsid, const char *a
 }
 
 // ============================================================================
-// Settings Main Menu (3 subsettings: Set Wi-Fi, Set Home Assistant, Set UniversalMesh)
+// Settings Main Menu (2x2 Grid: Wi-Fi, Home Assistant, UniversalMesh, Device Settings)
 // ============================================================================
+static String formatSleepShort(uint16_t sec, bool turnOff) {
+    if (sec == 0) return "Sleep: Off";
+    char b[28];
+    if (sec < 60) snprintf(b, sizeof(b), "Sleep: %us (%s)", (unsigned)sec, turnOff ? "Off" : "Dim");
+    else snprintf(b, sizeof(b), "Sleep: %um (%s)", (unsigned)(sec / 60), turnOff ? "Off" : "Dim");
+    return String(b);
+}
+
 void DashboardUI::drawSettingsMenu(const SettingsViewData &d) {
     if (!_gfx) return;
     _view = ScreenView::SETTINGS_MENU;
     drawSettingsHeader("Settings");
     _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
 
-    const int16_t cardY = 92;
-    const int16_t cardW = 238;
-    const int16_t cardH = 324;
-    const int16_t cardX[3] = {22, 281, 540};
+    const int16_t cardW = 370;
+    const int16_t cardH = 162;
+    const int16_t cx[2] = {22, 408};
+    const int16_t cy[2] = {80, 258};
+    const int16_t textXOffset = 104;
+    const int16_t textMaxW = cardW - textXOffset - 16;
 
-    const int16_t cardTextMaxW = cardW - 24;
-
-    // --- Card 0: Set Wi-Fi ---
-    _gfx->fillRoundRect(cardX[0], cardY, cardW, cardH, 16, COL_CARD_OFF);
-    _gfx->drawRoundRect(cardX[0], cardY, cardW, cardH, 16, d.wifiConnected ? COL_OK : COL_CYAN);
-    drawWifiIcon(*_gfx, cardX[0] + cardW / 2, cardY + 62, d.wifiConnected ? COL_OK : COL_CYAN, COL_CARD_OFF);
+    // --- Card 0 (Top-Left): Set Wi-Fi ---
+    _gfx->fillRoundRect(cx[0], cy[0], cardW, cardH, 16, COL_CARD_OFF);
+    _gfx->drawRoundRect(cx[0], cy[0], cardW, cardH, 16, d.wifiConnected ? COL_OK : COL_CYAN);
+    drawWifiIcon(*_gfx, cx[0] + 52, cy[0] + 68, d.wifiConnected ? COL_OK : COL_CYAN, COL_CARD_OFF);
     _gfx->setFont(&fonts::FreeSansBold12pt7b);
-    drawClippedText(*_gfx, "Set Wi-Fi", cardX[0] + cardW / 2, cardY + 122, cardTextMaxW, middle_center, COL_TEXT_MAIN);
-    drawBadge(cardX[0] + 39, cardY + 148, 160, 30,
-              d.wifiConnected ? "Connected" : (d.wifiConnecting ? "Connecting" : "AP Setup"),
+    drawClippedText(*_gfx, "Set Wi-Fi", cx[0] + textXOffset, cy[0] + 32, 130, middle_left, COL_TEXT_MAIN);
+    drawBadge(cx[0] + cardW - 128, cy[0] + 18, 114, 28,
+              d.wifiConnected ? "Connected" : (d.wifiConnecting ? "Joining" : "AP Mode"),
               d.wifiConnected ? 0x12A5 : 0x71A0,
               d.wifiConnected ? COL_OK : COL_YELLOW);
     _gfx->setFont(&fonts::FreeSans9pt7b);
-    String wSsid = d.wifiSsid.isEmpty() ? "(not set)" : ConfigStore::sanitizeAscii(d.wifiSsid, 24);
-    drawClippedText(*_gfx, wSsid.c_str(), cardX[0] + cardW / 2, cardY + 210, cardTextMaxW, middle_center, COL_TEXT_MUTED);
-    drawClippedText(*_gfx, d.ipStr.c_str(), cardX[0] + cardW / 2, cardY + 238, cardTextMaxW, middle_center, COL_TEXT_MUTED);
-    if (d.wifiConnected) {
-        char sig[32];
-        snprintf(sig, sizeof(sig), "Ch %u | %d dBm", (unsigned)d.wifiChannel, (int)d.rssi);
-        drawClippedText(*_gfx, sig, cardX[0] + cardW / 2, cardY + 266, cardTextMaxW, middle_center, COL_TEXT_MUTED);
-    } else {
-        drawClippedText(*_gfx, "Tap to scan & join", cardX[0] + cardW / 2, cardY + 266, cardTextMaxW, middle_center, COL_TEXT_MUTED);
-    }
+    String wSsid = d.wifiSsid.isEmpty() ? "SSID: (not set)" : ("SSID: " + ConfigStore::sanitizeAscii(d.wifiSsid, 24));
+    drawClippedText(*_gfx, wSsid.c_str(), cx[0] + textXOffset, cy[0] + 74, textMaxW, middle_left, COL_TEXT_MAIN);
+    drawClippedText(*_gfx, ("IP: " + d.ipStr).c_str(), cx[0] + textXOffset, cy[0] + 102, textMaxW, middle_left, COL_TEXT_MUTED);
+    char sig[36];
+    if (d.wifiConnected) snprintf(sig, sizeof(sig), "Ch %u  |  %d dBm", (unsigned)d.wifiChannel, (int)d.rssi);
+    else snprintf(sig, sizeof(sig), "Tap to scan & join Wi-Fi");
+    drawClippedText(*_gfx, sig, cx[0] + textXOffset, cy[0] + 130, textMaxW, middle_left, COL_CYAN);
 
-    // --- Card 1: Set Home Assistant ---
-    _gfx->fillRoundRect(cardX[1], cardY, cardW, cardH, 16, COL_CARD_OFF);
-    _gfx->drawRoundRect(cardX[1], cardY, cardW, cardH, 16, d.haConnected ? COL_OK : COL_WARN);
-    drawIcon(*_gfx, "home", cardX[1] + cardW / 2, cardY + 62, d.haConnected ? COL_OK : COL_WARN, COL_CARD_OFF);
+    // --- Card 1 (Top-Right): Set Home Assistant ---
+    _gfx->fillRoundRect(cx[1], cy[0], cardW, cardH, 16, COL_CARD_OFF);
+    _gfx->drawRoundRect(cx[1], cy[0], cardW, cardH, 16, d.haConnected ? COL_OK : COL_WARN);
+    drawIcon(*_gfx, "home", cx[1] + 52, cy[0] + 80, d.haConnected ? COL_OK : COL_WARN, COL_CARD_OFF);
     _gfx->setFont(&fonts::FreeSansBold12pt7b);
-    drawClippedText(*_gfx, "Home Assistant", cardX[1] + cardW / 2, cardY + 122, cardTextMaxW, middle_center, COL_TEXT_MAIN);
-    drawBadge(cardX[1] + 39, cardY + 148, 160, 30,
-              d.haConnected ? "Connected" : (d.hasHaToken ? "Disconnected" : "Needs Token"),
+    drawClippedText(*_gfx, "Home Assist", cx[1] + textXOffset, cy[0] + 32, 146, middle_left, COL_TEXT_MAIN);
+    drawBadge(cx[1] + cardW - 120, cy[0] + 18, 106, 28,
+              d.haConnected ? "Online" : (d.hasHaToken ? "Offline" : "Setup"),
               d.haConnected ? 0x12A5 : 0x71A0,
               d.haConnected ? COL_OK : COL_YELLOW);
     _gfx->setFont(&fonts::FreeSans9pt7b);
     String shortUrl = ConfigStore::sanitizeAscii(d.haUrl, 36);
-    drawClippedText(*_gfx, shortUrl.c_str(), cardX[1] + cardW / 2, cardY + 210, cardTextMaxW, middle_center, COL_TEXT_MUTED);
-    char entLine[32];
-    if (d.haConnected) {
-        snprintf(entLine, sizeof(entLine), "%u entities loaded", (unsigned)d.haEntityCount);
-    } else {
-        snprintf(entLine, sizeof(entLine), "Token: %s", d.hasHaToken ? "Saved" : "Not set");
-    }
-    drawClippedText(*_gfx, entLine, cardX[1] + cardW / 2, cardY + 238, cardTextMaxW, middle_center, COL_TEXT_MUTED);
-    drawClippedText(*_gfx, "Tap to configure", cardX[1] + cardW / 2, cardY + 266, cardTextMaxW, middle_center, COL_TEXT_MUTED);
+    drawClippedText(*_gfx, shortUrl.c_str(), cx[1] + textXOffset, cy[0] + 74, textMaxW, middle_left, COL_TEXT_MAIN);
+    char entLine[36];
+    if (d.haConnected) snprintf(entLine, sizeof(entLine), "%u entities synced", (unsigned)d.haEntityCount);
+    else snprintf(entLine, sizeof(entLine), "Token: %s", d.hasHaToken ? "Saved" : "Not set");
+    drawClippedText(*_gfx, entLine, cx[1] + textXOffset, cy[0] + 102, textMaxW, middle_left, COL_TEXT_MUTED);
+    drawClippedText(*_gfx, "URL, token & auto-fill", cx[1] + textXOffset, cy[0] + 130, textMaxW, middle_left, COL_CYAN);
 
-    // --- Card 2: Set UniversalMesh ---
-    _gfx->fillRoundRect(cardX[2], cardY, cardW, cardH, 16, COL_CARD_OFF);
-    _gfx->drawRoundRect(cardX[2], cardY, cardW, cardH, 16, d.mesh.enabled ? COL_PURPLE : COL_BORDER_OFF);
-    drawMeshIcon(*_gfx, cardX[2] + cardW / 2, cardY + 62, d.mesh.enabled ? COL_PURPLE : COL_TEXT_MUTED);
+    // --- Card 2 (Bottom-Left): Set UniversalMesh ---
+    _gfx->fillRoundRect(cx[0], cy[1], cardW, cardH, 16, COL_CARD_OFF);
+    _gfx->drawRoundRect(cx[0], cy[1], cardW, cardH, 16, d.mesh.enabled ? COL_PURPLE : COL_BORDER_OFF);
+    drawMeshIcon(*_gfx, cx[0] + 52, cy[1] + 82, d.mesh.enabled ? COL_PURPLE : COL_TEXT_MUTED);
     _gfx->setFont(&fonts::FreeSansBold12pt7b);
-    drawClippedText(*_gfx, "UniversalMesh", cardX[2] + cardW / 2, cardY + 122, cardTextMaxW, middle_center, COL_TEXT_MAIN);
-    drawBadge(cardX[2] + 39, cardY + 148, 160, 30,
-              d.mesh.enabled ? (d.mesh.registered ? "ON (Joined)" : "ON (Sensor)") : "OFF",
+    drawClippedText(*_gfx, "UniversalMesh", cx[0] + textXOffset, cy[1] + 32, 160, middle_left, COL_TEXT_MAIN);
+    drawBadge(cx[0] + cardW - 102, cy[1] + 18, 88, 28,
+              d.mesh.enabled ? (d.mesh.registered ? "Joined" : "ON") : "OFF",
               d.mesh.enabled ? 0x12A5 : COL_BORDER_OFF,
               d.mesh.enabled ? COL_OK : COL_TEXT_MUTED);
     _gfx->setFont(&fonts::FreeSans9pt7b);
-    drawClippedText(*_gfx, d.mesh.nodeName, cardX[2] + cardW / 2, cardY + 210, cardTextMaxW, middle_center, COL_TEXT_MUTED);
-    char meshInfo[40];
-    snprintf(meshInfo, sizeof(meshInfo), "Ch:%s | RF:%u | %.0fC", d.mesh.meshChannel, (unsigned)d.mesh.channel, d.mesh.cpuTempC);
-    drawClippedText(*_gfx, meshInfo, cardX[2] + cardW / 2, cardY + 238, cardTextMaxW, middle_center, COL_TEXT_MUTED);
-    char pktInfo[36];
-    snprintf(pktInfo, sizeof(pktInfo), "TX:%u  RX:%u", (unsigned)d.mesh.txPackets, (unsigned)d.mesh.rxPackets);
-    drawClippedText(*_gfx, pktInfo, cardX[2] + cardW / 2, cardY + 266, cardTextMaxW, middle_center, COL_TEXT_MUTED);
+    char meshLine1[40], meshLine2[40];
+    snprintf(meshLine1, sizeof(meshLine1), "%s  |  Ch: %s", d.mesh.nodeName, d.mesh.meshChannel);
+    snprintf(meshLine2, sizeof(meshLine2), "RF %u  |  TX:%u  RX:%u", (unsigned)d.mesh.channel,
+             (unsigned)d.mesh.txPackets, (unsigned)d.mesh.rxPackets);
+    drawClippedText(*_gfx, meshLine1, cx[0] + textXOffset, cy[1] + 74, textMaxW, middle_left, COL_TEXT_MAIN);
+    drawClippedText(*_gfx, meshLine2, cx[0] + textXOffset, cy[1] + 102, textMaxW, middle_left, COL_TEXT_MUTED);
+    drawClippedText(*_gfx, d.mesh.encrypted ? "Encryption: lowsecc" : "Channel 1 + 112 Alerts",
+                    cx[0] + textXOffset, cy[1] + 130, textMaxW, middle_left, COL_PURPLE);
+
+    // --- Card 3 (Bottom-Right): Device Settings (Brightness, Sleep, DnD) ---
+    _gfx->fillRoundRect(cx[1], cy[1], cardW, cardH, 16, COL_CARD_OFF);
+    _gfx->drawRoundRect(cx[1], cy[1], cardW, cardH, 16, d.dndActiveNow ? COL_PURPLE : COL_WARN);
+    drawSunIcon(*_gfx, cx[1] + 44, cy[1] + 70, COL_WARN);
+    drawMoonIcon(*_gfx, cx[1] + 66, cy[1] + 96, 12, d.dndActiveNow ? COL_PURPLE : COL_CYAN, COL_CARD_OFF);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    drawClippedText(*_gfx, "Device", cx[1] + textXOffset, cy[1] + 32, 120, middle_left, COL_TEXT_MAIN);
+    drawBadge(cx[1] + cardW - 118, cy[1] + 18, 104, 28,
+              d.dndActiveNow ? "DnD ON" : "Active",
+              d.dndActiveNow ? 0x4810 : 0x12A5,
+              d.dndActiveNow ? COL_YELLOW : COL_OK);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    char devLine1[36], devLine3[40];
+    snprintf(devLine1, sizeof(devLine1), "Brightness: %u%%", (unsigned)d.brightness);
+    String devLine2 = formatSleepShort(d.dimTimeoutSec, d.sleepTurnOff);
+    if (d.dndEnabled) snprintf(devLine3, sizeof(devLine3), "DnD: Manual ON");
+    else if (d.dndSchedule) snprintf(devLine3, sizeof(devLine3), "DnD: Auto %02u:00-%02u:00",
+                                     (unsigned)d.dndStartHour, (unsigned)d.dndEndHour);
+    else snprintf(devLine3, sizeof(devLine3), "DnD: Off");
+    drawClippedText(*_gfx, devLine1, cx[1] + textXOffset, cy[1] + 74, textMaxW, middle_left, COL_TEXT_MAIN);
+    drawClippedText(*_gfx, devLine2.c_str(), cx[1] + textXOffset, cy[1] + 102, textMaxW, middle_left, COL_TEXT_MUTED);
+    drawClippedText(*_gfx, devLine3, cx[1] + textXOffset, cy[1] + 130, textMaxW, middle_left,
+                    d.dndActiveNow ? COL_YELLOW : COL_CYAN);
 
     drawToast();
 }
@@ -920,6 +982,113 @@ void DashboardUI::drawSettingsUM(const SettingsViewData &d) {
                d.mesh.enabled ? COL_OK : COL_BORDER_OFF,
                d.mesh.enabled ? TFT_BLACK : COL_TEXT_MUTED,
                d.mesh.enabled ? COL_OK : COL_BORDER_OFF);
+
+    drawToast();
+}
+
+// ============================================================================
+// Subsetting 4: Device Settings (Brightness, Sleep Timeout/Action, DnD)
+// ============================================================================
+void DashboardUI::redrawDeviceBrightnessOnly(uint8_t brightnessPct) {
+    if (!_gfx) return;
+    char briVal[16];
+    snprintf(briVal, sizeof(briVal), "%u%%", (unsigned)brightnessPct);
+    float frac = constrain((float)(brightnessPct - 5) / 95.0f, 0.0f, 1.0f);
+    drawSliderBar(38, 114, 594, 54, frac, COL_WARN, "Brightness", briVal);
+}
+
+void DashboardUI::drawSettingsDevice(const SettingsViewData &d) {
+    if (!_gfx) return;
+    _view = ScreenView::SETTINGS_DEVICE;
+    drawSettingsHeader("Device Settings");
+    _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
+
+    // Top Card: Display Brightness (x=20..780, y=76..184)
+    _gfx->fillRoundRect(20, 76, 760, 108, 14, COL_CARD_OFF);
+    _gfx->drawRoundRect(20, 76, 760, 108, 14, COL_BORDER_OFF);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    drawClippedText(*_gfx, "Display Brightness (drag slider or tap - / +)", 38, 96, 680, middle_left, COL_WARN);
+    redrawDeviceBrightnessOnly(d.brightness);
+    drawButton(646, 114, 54, 54, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(710, 114, 54, 54, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+
+    // Bottom-Left Card: Screen Sleep & Power (x=20..392, y=198..426)
+    _gfx->fillRoundRect(20, 198, 372, 228, 14, COL_CARD_OFF);
+    _gfx->drawRoundRect(20, 198, 372, 228, 14, COL_BORDER_OFF);
+
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    drawClippedText(*_gfx, "Screen Sleep", 36, 222, 180, middle_left, COL_CYAN);
+    char slpBadge[20];
+    if (d.dimTimeoutSec == 0) snprintf(slpBadge, sizeof(slpBadge), "Never");
+    else if (d.dimTimeoutSec < 60) snprintf(slpBadge, sizeof(slpBadge), "%us", (unsigned)d.dimTimeoutSec);
+    else snprintf(slpBadge, sizeof(slpBadge), "%u min", (unsigned)(d.dimTimeoutSec / 60));
+    drawBadge(266, 208, 110, 28, slpBadge,
+              d.dimTimeoutSec > 0 ? 0x12A5 : COL_BORDER_OFF,
+              d.dimTimeoutSec > 0 ? COL_OK : COL_TEXT_MUTED);
+
+    // Timeout stepper row (y=252..292)
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    drawClippedText(*_gfx, "Timeout:", 36, 272, 86, middle_left, COL_TEXT_MUTED);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    drawClippedText(*_gfx, slpBadge, 128, 272, 92, middle_left, COL_TEXT_MAIN);
+    drawButton(242, 252, 60, 40, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(312, 252, 64, 40, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+
+    // Sleep mode toggle row (y=304..344)
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    drawClippedText(*_gfx, "Sleep Mode:", 36, 324, 118, middle_left, COL_TEXT_MUTED);
+    drawButton(176, 304, 200, 40,
+               d.sleepTurnOff ? "Screen Off (0%)" : "Dim Screen (10%)",
+               d.sleepTurnOff ? 0x4810 : COL_BG,
+               d.sleepTurnOff ? COL_YELLOW : COL_CYAN,
+               d.sleepTurnOff ? COL_WARN : COL_BORDER_OFF);
+
+    // Quick Sleep Now & Reboot buttons (y=360..410)
+    drawButton(36,  360, 164, 50, "Sleep Now", COL_CYAN, TFT_BLACK, COL_CYAN);
+    drawButton(212, 360, 164, 50, "Reboot",    COL_BORDER_OFF, COL_ERR, COL_ERR);
+
+    // Bottom-Right Card: Do Not Disturb (x=408..780, y=198..426)
+    _gfx->fillRoundRect(408, 198, 372, 228, 14, COL_CARD_OFF);
+    _gfx->drawRoundRect(408, 198, 372, 228, 14, d.dndActiveNow ? COL_PURPLE : COL_BORDER_OFF);
+
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    drawClippedText(*_gfx, "Do Not Disturb", 422, 222, 200, middle_left, COL_PURPLE);
+    drawButton(656, 206, 110, 36,
+               d.dndEnabled ? "ON" : "OFF",
+               d.dndEnabled ? COL_PURPLE : COL_BORDER_OFF,
+               d.dndEnabled ? TFT_WHITE : COL_TEXT_MUTED,
+               d.dndEnabled ? TFT_WHITE : COL_TEXT_MUTED,
+               true);
+
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    drawClippedText(*_gfx, "Mutes toasts & dims (112 still alerts)", 422, 258, 344, middle_left, COL_TEXT_MUTED);
+
+    // Auto Schedule toggle (y=282..322)
+    drawClippedText(*_gfx, "Quiet Schedule:", 422, 302, 142, middle_left, COL_TEXT_MUTED);
+    drawButton(576, 282, 190, 40,
+               d.dndSchedule ? "Schedule: ON" : "Schedule: OFF",
+               d.dndSchedule ? 0x12A5 : COL_BG,
+               d.dndSchedule ? COL_OK : COL_TEXT_MUTED,
+               d.dndSchedule ? COL_OK : COL_BORDER_OFF);
+
+    // Start & End Hour steppers (y=338..410)
+    char sHour[12], eHour[12];
+    snprintf(sHour, sizeof(sHour), "%02u:00", (unsigned)d.dndStartHour);
+    snprintf(eHour, sizeof(eHour), "%02u:00", (unsigned)d.dndEndHour);
+
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    drawClippedText(*_gfx, "From:", 422, 354, 56, middle_left, COL_TEXT_MUTED);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    drawClippedText(*_gfx, sHour, 482, 354, 62, middle_left, COL_TEXT_MAIN);
+    drawButton(422, 372, 74, 38, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(506, 372, 74, 38, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    drawClippedText(*_gfx, "To:", 604, 354, 38, middle_left, COL_TEXT_MUTED);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    drawClippedText(*_gfx, eHour, 646, 354, 62, middle_left, COL_TEXT_MAIN);
+    drawButton(604, 372, 74, 38, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(690, 372, 76, 38, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
 
     drawToast();
 }
@@ -1596,15 +1765,38 @@ HitResult DashboardUI::hitTest(int16_t x, int16_t y) const {
 
     // 2. Settings Views (shared Back button in top-left)
     if (_view == ScreenView::SETTINGS_MENU || _view == ScreenView::SETTINGS_WIFI ||
-        _view == ScreenView::SETTINGS_HA   || _view == ScreenView::SETTINGS_UM) {
+        _view == ScreenView::SETTINGS_HA   || _view == ScreenView::SETTINGS_UM   ||
+        _view == ScreenView::SETTINGS_DEVICE) {
         if (inRect(x, y, 0, 0, 150, BAR_H + 8)) {
             r.area = HitArea::SETTINGS_BACK;
             return r;
         }
         if (_view == ScreenView::SETTINGS_MENU) {
-            if (inRect(x, y, 22,  92, 238, 324)) { r.area = HitArea::MENU_WIFI; return r; }
-            if (inRect(x, y, 281, 92, 238, 324)) { r.area = HitArea::MENU_HA; return r; }
-            if (inRect(x, y, 540, 92, 238, 324)) { r.area = HitArea::MENU_UM; return r; }
+            if (inRect(x, y, 22,  80,  370, 162)) { r.area = HitArea::MENU_WIFI; return r; }
+            if (inRect(x, y, 408, 80,  370, 162)) { r.area = HitArea::MENU_HA; return r; }
+            if (inRect(x, y, 22,  258, 370, 162)) { r.area = HitArea::MENU_UM; return r; }
+            if (inRect(x, y, 408, 258, 370, 162)) { r.area = HitArea::MENU_DEVICE; return r; }
+            return r;
+        }
+        if (_view == ScreenView::SETTINGS_DEVICE) {
+            if (inRect(x, y, 30,  106, 610, 70)) {
+                r.area = HitArea::DEV_BRI_SLIDER;
+                r.sliderFrac = constrain((float)(x - 38) / 594.0f, 0.0f, 1.0f);
+                return r;
+            }
+            if (inRect(x, y, 642, 110, 62,  62)) { r.area = HitArea::DEV_BRI_DEC; return r; }
+            if (inRect(x, y, 706, 110, 62,  62)) { r.area = HitArea::DEV_BRI_INC; return r; }
+            if (inRect(x, y, 238, 248, 68,  48)) { r.area = HitArea::DEV_SLEEP_DEC; return r; }
+            if (inRect(x, y, 308, 248, 72,  48)) { r.area = HitArea::DEV_SLEEP_INC; return r; }
+            if (inRect(x, y, 172, 300, 208, 48)) { r.area = HitArea::DEV_SLEEP_MODE; return r; }
+            if (inRect(x, y, 32,  356, 172, 58)) { r.area = HitArea::DEV_SLEEP_NOW; return r; }
+            if (inRect(x, y, 208, 356, 172, 58)) { r.area = HitArea::DEV_REBOOT; return r; }
+            if (inRect(x, y, 648, 200, 126, 48)) { r.area = HitArea::DEV_DND_TOGGLE; return r; }
+            if (inRect(x, y, 572, 278, 198, 48)) { r.area = HitArea::DEV_DND_SCHED; return r; }
+            if (inRect(x, y, 418, 368, 82,  46)) { r.area = HitArea::DEV_DND_START_DEC; return r; }
+            if (inRect(x, y, 502, 368, 82,  46)) { r.area = HitArea::DEV_DND_START_INC; return r; }
+            if (inRect(x, y, 600, 368, 82,  46)) { r.area = HitArea::DEV_DND_END_DEC; return r; }
+            if (inRect(x, y, 686, 368, 84,  46)) { r.area = HitArea::DEV_DND_END_INC; return r; }
             return r;
         }
         if (_view == ScreenView::SETTINGS_WIFI) {

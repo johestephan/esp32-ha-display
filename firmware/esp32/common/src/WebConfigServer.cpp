@@ -69,11 +69,40 @@ static const char WEB_HTML[] PROGMEM = R"rawliteral(<!doctype html>
         <label>Backlight Brightness: <strong id="briVal">85%</strong></label>
         <input id="brightness" type="range" min="5" max="100" value="85" oninput="document.getElementById('briVal').textContent=this.value+'%'">
       </div>
-      <div style="width:160px;">
-        <label>Auto-Dim Timeout (sec, 0=off)</label>
+      <div style="width:150px;">
+        <label>Sleep Timeout (s, 0=off)</label>
         <input id="dimTimeout" type="number" min="0" max="86400" value="0">
       </div>
-      <div style="flex:1;min-width:220px;">
+      <div style="width:140px;">
+        <label>Sleep Action</label>
+        <select id="sleepOff" style="width:100%;">
+          <option value="false">Dim (10%)</option>
+          <option value="true">Screen Off (0%)</option>
+        </select>
+      </div>
+      <div style="width:120px;">
+        <label>DnD Mode</label>
+        <select id="dndEnabled" style="width:100%;">
+          <option value="false">Off</option>
+          <option value="true">On</option>
+        </select>
+      </div>
+      <div style="width:130px;">
+        <label>DnD Schedule</label>
+        <select id="dndSched" style="width:100%;">
+          <option value="false">Off</option>
+          <option value="true">Auto</option>
+        </select>
+      </div>
+      <div style="width:90px;">
+        <label>DnD From</label>
+        <input id="dndStart" type="number" min="0" max="23" value="22">
+      </div>
+      <div style="width:90px;">
+        <label>DnD To</label>
+        <input id="dndEnd" type="number" min="0" max="23" value="7">
+      </div>
+      <div style="flex:1;min-width:200px;">
         <label>Timezone (POSIX TZ string)</label>
         <input id="tzPosix" type="text" placeholder="CET-1CEST,M3.5.0,M10.5.0/3">
       </div>
@@ -192,6 +221,11 @@ async function refresh() {
     document.getElementById('brightness').value = bri;
     document.getElementById('briVal').textContent = bri + '%';
     document.getElementById('dimTimeout').value = state.config.dim_timeout ?? 0;
+    document.getElementById('sleepOff').value = state.config.sleep_off ? 'true' : 'false';
+    document.getElementById('dndEnabled').value = state.config.dnd_enabled ? 'true' : 'false';
+    document.getElementById('dndSched').value = state.config.dnd_schedule ? 'true' : 'false';
+    document.getElementById('dndStart').value = state.config.dnd_start_h ?? 22;
+    document.getElementById('dndEnd').value = state.config.dnd_end_h ?? 7;
 
     if (state.has_token && !document.getElementById('haToken').value) {
       document.getElementById('haToken').placeholder = 'Token saved (leave blank to keep existing)';
@@ -299,6 +333,11 @@ async function saveDevice() {
   const payload = {
     brightness: parseInt(document.getElementById('brightness').value, 10),
     dim_timeout: parseInt(document.getElementById('dimTimeout').value, 10) || 0,
+    sleep_off: document.getElementById('sleepOff').value === 'true',
+    dnd_enabled: document.getElementById('dndEnabled').value === 'true',
+    dnd_schedule: document.getElementById('dndSched').value === 'true',
+    dnd_start_h: parseInt(document.getElementById('dndStart').value, 10),
+    dnd_end_h: parseInt(document.getElementById('dndEnd').value, 10),
     tz_posix: document.getElementById('tzPosix').value.trim()
   };
   await fetch('/api/device', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload) });
@@ -464,6 +503,11 @@ void WebConfigServer::handleStatus() {
     cObj["tz_posix"] = _cfg->tzPosix;
     cObj["brightness"] = _cfg->brightness;
     cObj["dim_timeout"] = _cfg->dimTimeoutSec;
+    cObj["sleep_off"] = _cfg->sleepTurnOff;
+    cObj["dnd_enabled"] = _cfg->dndEnabled;
+    cObj["dnd_schedule"] = _cfg->dndSchedule;
+    cObj["dnd_start_h"] = _cfg->dndStartHour;
+    cObj["dnd_end_h"] = _cfg->dndEndHour;
     cObj["um_enabled"] = _cfg->umEnabled;
     cObj["um_node_name"] = _cfg->umNodeName;
     cObj["um_channel"] = _cfg->umChannel;
@@ -574,6 +618,21 @@ void WebConfigServer::handleSaveDevice() {
     if (doc["dim_timeout"].is<int>()) {
         int d = doc["dim_timeout"].as<int>();
         _cfg->dimTimeoutSec = (uint16_t)constrain(d, 0, 86400);
+    }
+    if (doc["sleep_off"].is<bool>()) {
+        _cfg->sleepTurnOff = doc["sleep_off"].as<bool>();
+    }
+    if (doc["dnd_enabled"].is<bool>()) {
+        _cfg->dndEnabled = doc["dnd_enabled"].as<bool>();
+    }
+    if (doc["dnd_schedule"].is<bool>()) {
+        _cfg->dndSchedule = doc["dnd_schedule"].as<bool>();
+    }
+    if (doc["dnd_start_h"].is<int>()) {
+        _cfg->dndStartHour = (uint8_t)constrain(doc["dnd_start_h"].as<int>(), 0, 23);
+    }
+    if (doc["dnd_end_h"].is<int>()) {
+        _cfg->dndEndHour = (uint8_t)constrain(doc["dnd_end_h"].as<int>(), 0, 23);
     }
     String tz = doc["tz_posix"] | "";
     tz.trim();

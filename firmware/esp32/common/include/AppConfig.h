@@ -24,7 +24,12 @@ struct AppConfig {
     String haToken;
     String tzPosix = "CET-1CEST,M3.5.0,M10.5.0/3";
     uint8_t brightness = 85;
-    uint16_t dimTimeoutSec = 0; // 0 = disabled
+    uint16_t dimTimeoutSec = 0;      // Screen sleep/dim timeout in seconds (0 = never)
+    bool sleepTurnOff = false;       // false = dim to 10%, true = backlight OFF (0%)
+    bool dndEnabled = false;         // Manual Do Not Disturb toggle
+    bool dndSchedule = false;        // Auto-DnD during quiet hours (NTP)
+    uint8_t dndStartHour = 22;       // Quiet hours start (0..23)
+    uint8_t dndEndHour = 7;          // Quiet hours end (0..23)
 
     // UniversalMesh sensor node settings (enabled by default)
     bool umEnabled = true;

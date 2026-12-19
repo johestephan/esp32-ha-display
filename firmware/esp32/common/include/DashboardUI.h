@@ -92,6 +92,7 @@ enum class ScreenView : uint8_t {
     SETTINGS_WIFI,
     SETTINGS_HA,
     SETTINGS_UM,
+    SETTINGS_DEVICE,
     KEYBOARD,
     EMERGENCY_112,
     ENTITY_CONTROL,
@@ -109,10 +110,27 @@ enum class HitArea : uint8_t {
     SETTINGS_BACK,
     SETUP_TAP,
 
-    // Settings Menu (3 subsettings)
+    // Settings Menu (4 subsettings)
     MENU_WIFI,
     MENU_HA,
     MENU_UM,
+    MENU_DEVICE,
+
+    // Device Settings (Brightness, Sleep, DnD)
+    DEV_BRI_SLIDER,
+    DEV_BRI_DEC,
+    DEV_BRI_INC,
+    DEV_SLEEP_DEC,
+    DEV_SLEEP_INC,
+    DEV_SLEEP_MODE,
+    DEV_SLEEP_NOW,
+    DEV_REBOOT,
+    DEV_DND_TOGGLE,
+    DEV_DND_SCHED,
+    DEV_DND_START_DEC,
+    DEV_DND_START_INC,
+    DEV_DND_END_DEC,
+    DEV_DND_END_INC,
 
     // Set Wi-Fi
     WIFI_EDIT_SSID,
@@ -208,6 +226,16 @@ struct SettingsViewData {
     uint32_t haEntityCount = 0;
 
     MeshStatusSnapshot mesh;
+
+    // Device settings
+    uint8_t brightness = 85;
+    uint16_t dimTimeoutSec = 0;
+    bool sleepTurnOff = false;
+    bool dndEnabled = false;
+    bool dndSchedule = false;
+    bool dndActiveNow = false;
+    uint8_t dndStartHour = 22;
+    uint8_t dndEndHour = 7;
 };
 
 class DashboardUI {
@@ -228,10 +256,10 @@ public:
     static constexpr int16_t TILE_Y[TILE_ROWS] = {76, 262};
 
     // Header buttons (Dashboard / Setup)
-    static constexpr int16_t SET_X  = 464;
-    static constexpr int16_t SET_W  = 50;
-    static constexpr int16_t BRI_X  = 522;
-    static constexpr int16_t BRI_W  = 50;
+    static constexpr int16_t SET_X  = 472;
+    static constexpr int16_t SET_W  = 46;
+    static constexpr int16_t BRI_X  = 526;
+    static constexpr int16_t BRI_W  = 46;
     static constexpr int16_t PREV_X = 586;
     static constexpr int16_t PREV_W = 66;
     static constexpr int16_t NEXT_X = 720;
@@ -259,7 +287,8 @@ public:
     bool isInSetupMode() const { return _view == ScreenView::SETUP; }
 
     void setHeader(uint8_t haStatus, const char *title, const char *pageStr,
-                   const char *clockStr, uint8_t brightnessPct);
+                   const char *clockStr, uint8_t brightnessPct,
+                   bool wifiConnected = false, int32_t wifiRssi = -100, bool dndActive = false);
     void setToast(const char *msg, uint16_t color, const char *rightHint = nullptr);
     void clearTiles();
     void setTile(uint8_t slot, const TileView &tv);
@@ -276,6 +305,8 @@ public:
     void drawSettingsWifi(const SettingsViewData &data, const std::vector<WifiScanItem> &scanList, bool scanning);
     void drawSettingsHA(const SettingsViewData &data);
     void drawSettingsUM(const SettingsViewData &data);
+    void drawSettingsDevice(const SettingsViewData &data);
+    void redrawDeviceBrightnessOnly(uint8_t brightnessPct);
 
     // Full-screen 112 Emergency Alert (always preempts any screen)
     void drawEmergency112(const char *fromMac, const char *message, const char *timeStr);
@@ -311,6 +342,9 @@ private:
     TileView _tiles[TILE_COUNT];
     uint8_t _haStatus = 1;
     uint8_t _brightnessPct = 85;
+    bool _wifiConnected = false;
+    int32_t _wifiRssi = -100;
+    bool _dndActive = false;
     char _pageTitle[28] = "Home Assistant";
     char _pageStr[12]   = "1/1";
     char _clockStr[10]  = "--:--";
@@ -340,6 +374,8 @@ private:
     void drawSunIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, uint16_t fg);
     void drawGearIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, uint16_t fg, uint16_t bg);
     void drawWifiIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, uint16_t fg, uint16_t bg);
+    void drawMiniWifiIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, bool connected, int32_t rssi);
+    void drawMoonIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, int16_t r, uint16_t fg, uint16_t bg);
     void drawMeshIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, uint16_t fg);
     void drawSliderBar(int16_t x, int16_t y, int16_t w, int16_t h, float frac,
                        uint16_t fillCol, const char *leftLbl, const char *rightVal);

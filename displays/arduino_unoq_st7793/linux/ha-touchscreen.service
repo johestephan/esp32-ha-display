@@ -1,0 +1,17 @@
+[Unit]
+Description=Arduino UNO Q Home Assistant Touchscreen Bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=arduino
+WorkingDirectory=/home/arduino/ha_touchscreen
+ExecStart=/usr/bin/python3 /home/arduino/ha_touchscreen/ha_touch_daemon.py
+Restart=always
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+Environment=HA_TOUCH_DIR=/home/arduino/ha_touchscreen
+
+[Install]
+WantedBy=multi-user.target

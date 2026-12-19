@@ -1,0 +1,1202 @@
+#include "DashboardUI.h"
+#include <cstring>
+#include <cstdlib>
+
+bool DashboardUI::begin(LGFX_Display *gfx) {
+    _gfx = gfx;
+    if (!_gfx) return false;
+
+    _headerSpr.setPsram(true);
+    _headerSpr.setColorDepth(16);
+    _headerSpr.createSprite(SCREEN_W, BAR_H);
+
+    _tileSpr.setPsram(true);
+    _tileSpr.setColorDepth(16);
+    _tileSpr.createSprite(TILE_W, TILE_H);
+
+    _toastSpr.setPsram(true);
+    _toastSpr.setColorDepth(16);
+    _toastSpr.createSprite(SCREEN_W, TOAST_H);
+
+    _gfx->fillScreen(COL_BG);
+    _view = ScreenView::DASHBOARD;
+    drawHeader(0);
+    drawAllTiles();
+    drawToast();
+    return true;
+}
+
+uint16_t DashboardUI::parseHex16(const char *s, uint16_t fallback) {
+    if (!s || !*s) return fallback;
+    if (s[0] == '#') s++;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+    char *end = nullptr;
+    unsigned long v = strtoul(s, &end, 16);
+    if (end == s) return fallback;
+    return (uint16_t)v;
+}
+
+void DashboardUI::setHeader(uint8_t haStatus, const char *title, const char *pageStr,
+                            const char *clockStr, uint8_t brightnessPct) {
+    _haStatus = haStatus;
+    _brightnessPct = brightnessPct;
+    if (title) {
+        strncpy(_pageTitle, title, sizeof(_pageTitle) - 1);
+        _pageTitle[sizeof(_pageTitle) - 1] = '\0';
+    }
+    if (pageStr) {
+        strncpy(_pageStr, pageStr, sizeof(_pageStr) - 1);
+        _pageStr[sizeof(_pageStr) - 1] = '\0';
+    }
+    if (clockStr) {
+        strncpy(_clockStr, clockStr, sizeof(_clockStr) - 1);
+        _clockStr[sizeof(_clockStr) - 1] = '\0';
+    }
+    if (_view == ScreenView::DASHBOARD || _view == ScreenView::SETUP) {
+        drawHeader(0);
+    } else if (_view == ScreenView::SETTINGS_MENU) {
+        drawSettingsHeader("Settings");
+    } else if (_view == ScreenView::SETTINGS_WIFI) {
+        drawSettingsHeader("Set Wi-Fi");
+    } else if (_view == ScreenView::SETTINGS_HA) {
+        drawSettingsHeader("Set Home Assistant");
+    } else if (_view == ScreenView::SETTINGS_UM) {
+        drawSettingsHeader("Set UniversalMesh");
+    }
+}
+
+void DashboardUI::setToast(const char *msg, uint16_t color, const char *rightHint) {
+    _toastColor = color;
+    if (msg) {
+        strncpy(_toastText, msg, sizeof(_toastText) - 1);
+        _toastText[sizeof(_toastText) - 1] = '\0';
+    }
+    if (rightHint) {
+        strncpy(_toastRight, rightHint, sizeof(_toastRight) - 1);
+        _toastRight[sizeof(_toastRight) - 1] = '\0';
+    }
+    if (_view != ScreenView::KEYBOARD && _view != ScreenView::EMERGENCY_112) {
+        drawToast();
+    }
+}
+
+void DashboardUI::clearTiles() {
+    _view = ScreenView::DASHBOARD;
+    for (uint8_t i = 0; i < TILE_COUNT; i++) {
+        _tiles[i] = TileView{};
+    }
+    drawHeader(0);
+    drawAllTiles();
+    drawToast();
+}
+
+void DashboardUI::setTile(uint8_t slot, const TileView &tv) {
+    if (slot >= TILE_COUNT) return;
+    _tiles[slot] = tv;
+    if (_view == ScreenView::DASHBOARD) {
+        drawTile(slot, false);
+    }
+}
+
+void DashboardUI::drawSunIcon(LovyanGFX &c, int16_t cx, int16_t cy, uint16_t fg) {
+    c.fillCircle(cx, cy, 5, fg);
+    const int8_t dx[8] = {0, 7, 10, 7, 0, -7, -10, -7};
+    const int8_t dy[8] = {-10, -7, 0, 7, 10, 7, 0, -7};
+    for (int i = 0; i < 8; i++) {
+        c.drawLine(cx + dx[i] * 7 / 10, cy + dy[i] * 7 / 10, cx + dx[i], cy + dy[i], fg);
+    }
+}
+
+void DashboardUI::drawGearIcon(LovyanGFX &c, int16_t cx, int16_t cy, uint16_t fg, uint16_t bg) {
+    // 8 gear teeth + outer ring + center hole
+    const int8_t dx[8] = {0, 8, 11, 8, 0, -8, -11, -8};
+    const int8_t dy[8] = {-11, -8, 0, 8, 11, 8, 0, -8};
+    for (int i = 0; i < 8; i++) {
+        c.fillCircle(cx + dx[i], cy + dy[i], 3, fg);
+    }
+    c.fillCircle(cx, cy, 9, fg);
+    c.fillCircle(cx, cy, 4, bg);
+}
+
+void DashboardUI::drawWifiIcon(LovyanGFX &c, int16_t cx, int16_t cy, uint16_t fg, uint16_t bg) {
+    c.fillCircle(cx, cy + 16, 4, fg);
+    c.drawArc(cx, cy + 16, 11, 14, 225, 315, fg);
+    c.drawArc(cx, cy + 16, 20, 23, 225, 315, fg);
+    c.drawArc(cx, cy + 16, 29, 32, 225, 315, fg);
+    (void)bg;
+}
+
+void DashboardUI::drawMeshIcon(LovyanGFX &c, int16_t cx, int16_t cy, uint16_t fg) {
+    int16_t x0 = cx,      y0 = cy - 18;
+    int16_t x1 = cx - 20, y1 = cy + 12;
+    int16_t x2 = cx + 20, y2 = cy + 12;
+    int16_t x3 = cx,      y3 = cy + 2;
+
+    c.drawWideLine(x0, y0, x1, y1, 2, fg);
+    c.drawWideLine(x0, y0, x2, y2, 2, fg);
+    c.drawWideLine(x1, y1, x2, y2, 2, fg);
+    c.drawWideLine(x0, y0, x3, y3, 2, fg);
+    c.drawWideLine(x1, y1, x3, y3, 2, fg);
+    c.drawWideLine(x2, y2, x3, y3, 2, fg);
+
+    c.fillCircle(x0, y0, 6, fg);
+    c.fillCircle(x1, y1, 6, fg);
+    c.fillCircle(x2, y2, 6, fg);
+    c.fillCircle(x3, y3, 5, TFT_WHITE);
+}
+
+void DashboardUI::drawIcon(LovyanGFX &c, const char *icon, int16_t cx, int16_t cy,
+                           uint16_t fg, uint16_t bg) {
+    if (strcmp(icon, "light") == 0) {
+        c.fillCircle(cx, cy - 6, 17, fg);
+        c.fillRoundRect(cx - 8, cy + 9, 17, 10, 3, fg);
+        c.fillRect(cx - 6, cy + 21, 13, 3, fg);
+        c.fillCircle(cx - 5, cy - 11, 4, bg);
+    } else if (strcmp(icon, "switch") == 0 || strcmp(icon, "power") == 0) {
+        c.fillCircle(cx, cy + 2, 19, fg);
+        c.fillCircle(cx, cy + 2, 14, bg);
+        c.fillRect(cx - 8, cy - 20, 17, 15, bg);
+        c.fillRoundRect(cx - 3, cy - 20, 6, 22, 2, fg);
+    } else if (strcmp(icon, "scene") == 0 || strcmp(icon, "star") == 0) {
+        c.fillTriangle(cx, cy - 21, cx - 17, cy + 12, cx + 17, cy + 12, fg);
+        c.fillTriangle(cx, cy + 21, cx - 17, cy - 12, cx + 17, cy - 12, fg);
+    } else if (strcmp(icon, "climate") == 0 || strcmp(icon, "temp") == 0) {
+        c.fillRoundRect(cx - 8, cy - 21, 16, 30, 8, fg);
+        c.fillRoundRect(cx - 4, cy - 17, 8, 22, 4, bg);
+        c.fillCircle(cx, cy + 12, 11, fg);
+        c.fillRect(cx - 3, cy - 8, 6, 20, fg);
+    } else if (strcmp(icon, "media") == 0 || strcmp(icon, "play") == 0) {
+        c.fillTriangle(cx - 13, cy - 19, cx - 13, cy + 19, cx + 19, cy, fg);
+    } else if (strcmp(icon, "sensor") == 0 || strcmp(icon, "gauge") == 0) {
+        c.fillCircle(cx, cy + 4, 19, fg);
+        c.fillCircle(cx, cy + 4, 14, bg);
+        c.fillRect(cx - 20, cy + 11, 41, 14, bg);
+        c.drawWideLine(cx, cy + 6, cx + 11, cy - 9, 3, fg);
+        c.fillCircle(cx, cy + 6, 4, fg);
+    } else if (strcmp(icon, "lock") == 0) {
+        c.fillRoundRect(cx - 12, cy - 20, 24, 22, 10, fg);
+        c.fillRoundRect(cx - 7, cy - 15, 14, 15, 6, bg);
+        c.fillRoundRect(cx - 17, cy - 3, 34, 23, 5, fg);
+        c.fillCircle(cx, cy + 8, 4, bg);
+    } else if (strcmp(icon, "fan") == 0) {
+        c.fillCircle(cx, cy, 5, fg);
+        c.fillCircle(cx, cy - 14, 8, fg);
+        c.fillCircle(cx, cy + 14, 8, fg);
+        c.fillCircle(cx - 14, cy, 8, fg);
+        c.fillCircle(cx + 14, cy, 8, fg);
+        c.fillCircle(cx, cy, 3, bg);
+    } else {
+        c.fillTriangle(cx, cy - 20, cx - 21, cy, cx + 21, cy, fg);
+        c.fillRoundRect(cx - 14, cy - 1, 28, 20, 2, fg);
+        c.fillRoundRect(cx - 5, cy + 5, 10, 14, 2, bg);
+    }
+}
+
+void DashboardUI::drawButton(int16_t x, int16_t y, int16_t w, int16_t h, const char *label,
+                             uint16_t bg, uint16_t fg, uint16_t border, bool bigFont) {
+    _gfx->fillRoundRect(x, y, w, h, 10, bg);
+    _gfx->drawRoundRect(x, y, w, h, 10, border);
+    _gfx->setFont(bigFont ? (const lgfx::IFont *)&fonts::FreeSansBold12pt7b
+                          : (const lgfx::IFont *)&fonts::FreeSansBold9pt7b);
+    _gfx->setTextDatum(middle_center);
+    _gfx->setTextColor(fg);
+    _gfx->drawString(label, x + w / 2, y + h / 2);
+}
+
+void DashboardUI::drawBadge(int16_t x, int16_t y, int16_t w, int16_t h, const char *label,
+                            uint16_t bg, uint16_t fg) {
+    _gfx->fillRoundRect(x, y, w, h, h / 2, bg);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setTextDatum(middle_center);
+    _gfx->setTextColor(fg);
+    _gfx->drawString(label, x + w / 2, y + h / 2);
+}
+
+void DashboardUI::drawHeader(int8_t navHighlight) {
+    if (!_gfx) return;
+    _headerSpr.fillScreen(COL_BAR);
+    _headerSpr.drawFastHLine(0, BAR_H - 1, SCREEN_W, COL_BORDER_OFF);
+    _headerSpr.drawFastHLine(0, BAR_H - 2, SCREEN_W, COL_BORDER_OFF);
+
+    // Status dot
+    uint16_t dotCol = (_haStatus == 2) ? COL_OK : ((_haStatus == 1) ? COL_WARN : COL_ERR);
+    _headerSpr.fillCircle(24, BAR_H / 2, 9, dotCol);
+
+    // Page title
+    _headerSpr.setFont(&fonts::FreeSansBold12pt7b);
+    _headerSpr.setTextDatum(middle_left);
+    _headerSpr.setTextColor(COL_TEXT_MAIN);
+    char shortTitle[18];
+    strncpy(shortTitle, _pageTitle, sizeof(shortTitle) - 1);
+    shortTitle[sizeof(shortTitle) - 1] = '\0';
+    _headerSpr.drawString(shortTitle, 44, BAR_H / 2);
+
+    // Clock
+    _headerSpr.setFont(&fonts::FreeSansBold18pt7b);
+    _headerSpr.setTextDatum(middle_center);
+    _headerSpr.setTextColor(COL_CYAN);
+    _headerSpr.drawString(_clockStr, 366, BAR_H / 2 + 1);
+
+    // Settings gear button
+    uint16_t setBg = (navHighlight == 3) ? COL_CYAN : COL_BG;
+    uint16_t setFg = (navHighlight == 3) ? TFT_BLACK : COL_TEXT_MAIN;
+    _headerSpr.fillRoundRect(SET_X, NAV_Y, SET_W, NAV_H, 10, setBg);
+    _headerSpr.drawRoundRect(SET_X, NAV_Y, SET_W, NAV_H, 10, COL_BORDER_OFF);
+    drawGearIcon(_headerSpr, SET_X + SET_W / 2, NAV_Y + NAV_H / 2, setFg, setBg);
+
+    // Brightness sun button
+    uint16_t briBg = (navHighlight == 2) ? COL_CYAN : COL_BG;
+    uint16_t briFg = (navHighlight == 2) ? TFT_BLACK : COL_WARN;
+    _headerSpr.fillRoundRect(BRI_X, NAV_Y, BRI_W, NAV_H, 10, briBg);
+    _headerSpr.drawRoundRect(BRI_X, NAV_Y, BRI_W, NAV_H, 10, COL_BORDER_OFF);
+    drawSunIcon(_headerSpr, BRI_X + BRI_W / 2, NAV_Y + NAV_H / 2, briFg);
+
+    // < Prev button
+    uint16_t prevBg = (navHighlight < 0) ? COL_CYAN : COL_BORDER_OFF;
+    uint16_t prevFg = (navHighlight < 0) ? TFT_BLACK : COL_TEXT_MAIN;
+    _headerSpr.fillRoundRect(PREV_X, NAV_Y, PREV_W, NAV_H, 10, prevBg);
+    _headerSpr.drawRoundRect(PREV_X, NAV_Y, PREV_W, NAV_H, 10, COL_TEXT_MUTED);
+    _headerSpr.setFont(&fonts::FreeSansBold12pt7b);
+    _headerSpr.setTextDatum(middle_center);
+    _headerSpr.setTextColor(prevFg);
+    _headerSpr.drawString("<", PREV_X + PREV_W / 2, NAV_Y + NAV_H / 2);
+
+    // Page indicator
+    _headerSpr.setFont(&fonts::FreeSansBold9pt7b);
+    _headerSpr.setTextColor(COL_TEXT_MAIN);
+    _headerSpr.drawString(_pageStr, (PREV_X + PREV_W + NEXT_X) / 2, NAV_Y + NAV_H / 2);
+
+    // > Next button
+    uint16_t nextBg = (navHighlight == 1) ? COL_CYAN : COL_BORDER_OFF;
+    uint16_t nextFg = (navHighlight == 1) ? TFT_BLACK : COL_TEXT_MAIN;
+    _headerSpr.fillRoundRect(NEXT_X, NAV_Y, NEXT_W, NAV_H, 10, nextBg);
+    _headerSpr.drawRoundRect(NEXT_X, NAV_Y, NEXT_W, NAV_H, 10, COL_TEXT_MUTED);
+    _headerSpr.setFont(&fonts::FreeSansBold12pt7b);
+    _headerSpr.setTextColor(nextFg);
+    _headerSpr.drawString(">", NEXT_X + NEXT_W / 2, NAV_Y + NAV_H / 2);
+
+    _headerSpr.pushSprite(_gfx, 0, 0);
+}
+
+void DashboardUI::drawSettingsHeader(const char *title) {
+    if (!_gfx) return;
+    _headerSpr.fillScreen(COL_BAR);
+    _headerSpr.drawFastHLine(0, BAR_H - 1, SCREEN_W, COL_BORDER_OFF);
+    _headerSpr.drawFastHLine(0, BAR_H - 2, SCREEN_W, COL_BORDER_OFF);
+
+    // Back button
+    _headerSpr.fillRoundRect(14, 10, 120, 44, 10, COL_BORDER_OFF);
+    _headerSpr.drawRoundRect(14, 10, 120, 44, 10, COL_TEXT_MUTED);
+    _headerSpr.setFont(&fonts::FreeSansBold12pt7b);
+    _headerSpr.setTextDatum(middle_center);
+    _headerSpr.setTextColor(COL_TEXT_MAIN);
+    _headerSpr.drawString("< Back", 74, 32);
+
+    // Centered Title
+    _headerSpr.setFont(&fonts::FreeSansBold12pt7b);
+    _headerSpr.setTextColor(COL_CYAN);
+    _headerSpr.drawString(title, SCREEN_W / 2, 32);
+
+    // Clock on right
+    _headerSpr.setFont(&fonts::FreeSansBold12pt7b);
+    _headerSpr.setTextDatum(middle_right);
+    _headerSpr.setTextColor(COL_TEXT_MUTED);
+    _headerSpr.drawString(_clockStr, SCREEN_W - 20, 32);
+
+    _headerSpr.pushSprite(_gfx, 0, 0);
+}
+
+void DashboardUI::drawTile(uint8_t slot, bool highlight) {
+    if (!_gfx || slot >= TILE_COUNT) return;
+    int16_t x = TILE_X[slot % TILE_COLS];
+    int16_t y = TILE_Y[slot / TILE_COLS];
+    const TileView &t = _tiles[slot];
+
+    _tileSpr.fillScreen(COL_BG);
+
+    if (!t.defined) {
+        _tileSpr.fillRoundRect(0, 0, TILE_W, TILE_H, 14, COL_BG);
+        _tileSpr.drawRoundRect(0, 0, TILE_W, TILE_H, 14, COL_BORDER_OFF);
+        _tileSpr.pushSprite(_gfx, x, y);
+        return;
+    }
+
+    uint16_t bg     = t.active ? t.color : COL_CARD_OFF;
+    uint16_t border = highlight ? TFT_WHITE : (t.active ? TFT_WHITE : COL_BORDER_OFF);
+    uint16_t fgMain = t.active ? TFT_BLACK : COL_TEXT_MAIN;
+    uint16_t fgSub  = t.active ? 0x18E3 : COL_TEXT_MUTED;
+    uint16_t iconFg = t.active ? TFT_BLACK : t.color;
+
+    _tileSpr.fillRoundRect(0, 0, TILE_W, TILE_H, 14, bg);
+    _tileSpr.drawRoundRect(0, 0, TILE_W, TILE_H, 14, border);
+    if (highlight || t.active) {
+        _tileSpr.drawRoundRect(1, 1, TILE_W - 2, TILE_H - 2, 13, border);
+    }
+
+    drawIcon(_tileSpr, t.icon, TILE_W / 2, 46, iconFg, bg);
+
+    _tileSpr.setFont(&fonts::FreeSans9pt7b);
+    _tileSpr.setTextDatum(middle_center);
+    _tileSpr.setTextColor(fgMain);
+    char lbl[20];
+    strncpy(lbl, t.label, sizeof(lbl) - 1);
+    lbl[sizeof(lbl) - 1] = '\0';
+    while (strlen(lbl) > 3 && _tileSpr.textWidth(lbl) > TILE_W - 14) {
+        lbl[strlen(lbl) - 1] = '\0';
+    }
+    _tileSpr.drawString(lbl, TILE_W / 2, 97);
+
+    _tileSpr.setFont(&fonts::FreeSansBold18pt7b);
+    if (_tileSpr.textWidth(t.value) > TILE_W - 16) {
+        _tileSpr.setFont(&fonts::FreeSansBold12pt7b);
+    }
+    if (_tileSpr.textWidth(t.value) > TILE_W - 16) {
+        _tileSpr.setFont(&fonts::FreeSansBold9pt7b);
+    }
+    _tileSpr.setTextColor(t.active ? fgSub : COL_TEXT_MAIN);
+    _tileSpr.drawString(t.value, TILE_W / 2, 136);
+
+    _tileSpr.pushSprite(_gfx, x, y);
+}
+
+void DashboardUI::drawAllTiles() {
+    if (!_gfx) return;
+    _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
+    for (uint8_t i = 0; i < TILE_COUNT; i++) {
+        drawTile(i, false);
+    }
+}
+
+void DashboardUI::drawToast() {
+    if (!_gfx) return;
+    _toastSpr.fillScreen(COL_BG);
+    _toastSpr.drawFastHLine(0, 0, SCREEN_W, COL_BORDER_OFF);
+
+    _toastSpr.setFont(&fonts::FreeSans9pt7b);
+    _toastSpr.setTextDatum(middle_left);
+    _toastSpr.setTextColor(_toastColor);
+    _toastSpr.drawString(_toastText, 18, TOAST_H / 2 + 1);
+
+    if (_toastRight[0] != '\0') {
+        _toastSpr.setTextDatum(middle_right);
+        _toastSpr.setTextColor(COL_TEXT_MUTED);
+        _toastSpr.drawString(_toastRight, SCREEN_W - 18, TOAST_H / 2 + 1);
+    }
+
+    _toastSpr.pushSprite(_gfx, 0, TOAST_Y);
+}
+
+void DashboardUI::drawSetupScreen(bool apMode, const char *apSsid, const char *apPass,
+                                  const char *webUrl, const char *haUrl) {
+    if (!_gfx) return;
+    _view = ScreenView::SETUP;
+    drawHeader(0);
+    _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
+
+    const int16_t cx = 56, cy = 86, cw = 688, ch = 334;
+    _gfx->fillRoundRect(cx, cy, cw, ch, 18, COL_CARD_OFF);
+    _gfx->drawRoundRect(cx, cy, cw, ch, 18, COL_CYAN);
+    _gfx->drawRoundRect(cx + 1, cy + 1, cw - 2, ch - 2, 17, COL_CYAN);
+
+    _gfx->setTextDatum(middle_center);
+    _gfx->setFont(&fonts::FreeSansBold18pt7b);
+    _gfx->setTextColor(COL_CYAN);
+    _gfx->drawString(apMode ? "Wi-Fi & Home Assistant Setup" : "Connect Home Assistant",
+                     SCREEN_W / 2, cy + 44);
+
+    _gfx->setTextDatum(middle_left);
+    if (apMode) {
+        _gfx->setFont(&fonts::FreeSans12pt7b);
+        _gfx->setTextColor(COL_TEXT_MUTED);
+        _gfx->drawString("1. Connect phone/PC to Wi-Fi (or tap Gear icon above):", cx + 36, cy + 104);
+
+        char wifiLine[80];
+        snprintf(wifiLine, sizeof(wifiLine), "SSID: %s   |   Pass: %s", apSsid, apPass);
+        _gfx->setFont(&fonts::FreeSansBold12pt7b);
+        _gfx->setTextColor(COL_YELLOW);
+        _gfx->drawString(wifiLine, cx + 52, cy + 144);
+
+        _gfx->setFont(&fonts::FreeSans12pt7b);
+        _gfx->setTextColor(COL_TEXT_MUTED);
+        _gfx->drawString("2. Open the built-in Web Configurator:", cx + 36, cy + 196);
+
+        _gfx->setFont(&fonts::FreeSansBold18pt7b);
+        _gfx->setTextColor(COL_CYAN);
+        _gfx->drawString(webUrl, cx + 52, cy + 238);
+
+        _gfx->setFont(&fonts::FreeSans12pt7b);
+        _gfx->setTextColor(COL_OK);
+        _gfx->drawString("3. Or tap the Settings gear to configure directly on screen!", cx + 36, cy + 294);
+    } else {
+        _gfx->setFont(&fonts::FreeSans12pt7b);
+        _gfx->setTextColor(COL_TEXT_MUTED);
+        _gfx->drawString("1. Open the CrowPanel Web Configurator in your browser:", cx + 36, cy + 104);
+
+        _gfx->setFont(&fonts::FreeSansBold18pt7b);
+        _gfx->setTextColor(COL_YELLOW);
+        _gfx->drawString(webUrl, cx + 52, cy + 148);
+
+        _gfx->setFont(&fonts::FreeSans12pt7b);
+        _gfx->setTextColor(COL_TEXT_MUTED);
+        _gfx->drawString("2. Paste your HA Long-Lived Access Token", cx + 36, cy + 202);
+
+        char targetLine[96];
+        snprintf(targetLine, sizeof(targetLine), "    Target HA: %s", haUrl ? haUrl : "");
+        _gfx->setTextColor(COL_TEXT_MAIN);
+        _gfx->drawString(targetLine, cx + 36, cy + 238);
+
+        _gfx->setTextColor(COL_OK);
+        _gfx->drawString("3. Auto-fill tiles or tap Settings gear for Wi-Fi / Mesh!", cx + 36, cy + 292);
+    }
+    drawToast();
+}
+
+// ============================================================================
+// Settings Main Menu (3 subsettings: Set Wi-Fi, Set Home Assistant, Set UniversalMesh)
+// ============================================================================
+void DashboardUI::drawSettingsMenu(const SettingsViewData &d) {
+    if (!_gfx) return;
+    _view = ScreenView::SETTINGS_MENU;
+    drawSettingsHeader("Settings");
+    _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
+
+    const int16_t cardY = 92;
+    const int16_t cardW = 238;
+    const int16_t cardH = 324;
+    const int16_t cardX[3] = {22, 281, 540};
+
+    // --- Card 0: Set Wi-Fi ---
+    _gfx->fillRoundRect(cardX[0], cardY, cardW, cardH, 16, COL_CARD_OFF);
+    _gfx->drawRoundRect(cardX[0], cardY, cardW, cardH, 16, d.wifiConnected ? COL_OK : COL_CYAN);
+    drawWifiIcon(*_gfx, cardX[0] + cardW / 2, cardY + 62, d.wifiConnected ? COL_OK : COL_CYAN, COL_CARD_OFF);
+    _gfx->setTextDatum(middle_center);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    _gfx->drawString("Set Wi-Fi", cardX[0] + cardW / 2, cardY + 122);
+    drawBadge(cardX[0] + 49, cardY + 148, 140, 30,
+              d.wifiConnected ? "Connected" : (d.wifiConnecting ? "Connecting" : "AP Setup"),
+              d.wifiConnected ? 0x12A5 : 0x71A0,
+              d.wifiConnected ? COL_OK : COL_YELLOW);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    String wSsid = d.wifiSsid.isEmpty() ? "(not set)" : ConfigStore::sanitizeAscii(d.wifiSsid, 20);
+    _gfx->drawString(wSsid.c_str(), cardX[0] + cardW / 2, cardY + 210);
+    _gfx->drawString(d.ipStr.c_str(), cardX[0] + cardW / 2, cardY + 236);
+    if (d.wifiConnected) {
+        char sig[32];
+        snprintf(sig, sizeof(sig), "Ch %u | %d dBm", (unsigned)d.wifiChannel, (int)d.rssi);
+        _gfx->drawString(sig, cardX[0] + cardW / 2, cardY + 262);
+    } else {
+        _gfx->drawString("Tap to scan & join", cardX[0] + cardW / 2, cardY + 262);
+    }
+
+    // --- Card 1: Set Home Assistant ---
+    _gfx->fillRoundRect(cardX[1], cardY, cardW, cardH, 16, COL_CARD_OFF);
+    _gfx->drawRoundRect(cardX[1], cardY, cardW, cardH, 16, d.haConnected ? COL_OK : COL_WARN);
+    drawIcon(*_gfx, "home", cardX[1] + cardW / 2, cardY + 62, d.haConnected ? COL_OK : COL_WARN, COL_CARD_OFF);
+    _gfx->setTextDatum(middle_center);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    _gfx->drawString("Home Assistant", cardX[1] + cardW / 2, cardY + 122);
+    drawBadge(cardX[1] + 44, cardY + 148, 150, 30,
+              d.haConnected ? "Connected" : (d.hasHaToken ? "Disconnected" : "Needs Token"),
+              d.haConnected ? 0x12A5 : 0x71A0,
+              d.haConnected ? COL_OK : COL_YELLOW);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    String shortUrl = ConfigStore::sanitizeAscii(d.haUrl, 22);
+    _gfx->drawString(shortUrl.c_str(), cardX[1] + cardW / 2, cardY + 210);
+    char entLine[32];
+    if (d.haConnected) {
+        snprintf(entLine, sizeof(entLine), "%u entities loaded", (unsigned)d.haEntityCount);
+    } else {
+        snprintf(entLine, sizeof(entLine), "Token: %s", d.hasHaToken ? "Saved" : "Not set");
+    }
+    _gfx->drawString(entLine, cardX[1] + cardW / 2, cardY + 236);
+    _gfx->drawString("Tap to configure", cardX[1] + cardW / 2, cardY + 262);
+
+    // --- Card 2: Set UniversalMesh ---
+    _gfx->fillRoundRect(cardX[2], cardY, cardW, cardH, 16, COL_CARD_OFF);
+    _gfx->drawRoundRect(cardX[2], cardY, cardW, cardH, 16, d.mesh.enabled ? COL_PURPLE : COL_BORDER_OFF);
+    drawMeshIcon(*_gfx, cardX[2] + cardW / 2, cardY + 62, d.mesh.enabled ? COL_PURPLE : COL_TEXT_MUTED);
+    _gfx->setTextDatum(middle_center);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    _gfx->drawString("UniversalMesh", cardX[2] + cardW / 2, cardY + 122);
+    drawBadge(cardX[2] + 44, cardY + 148, 150, 30,
+              d.mesh.enabled ? (d.mesh.registered ? "ON (Joined)" : "ON (Sensor)") : "OFF",
+              d.mesh.enabled ? 0x12A5 : COL_BORDER_OFF,
+              d.mesh.enabled ? COL_OK : COL_TEXT_MUTED);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    _gfx->drawString(d.mesh.nodeName, cardX[2] + cardW / 2, cardY + 210);
+    char meshInfo[36];
+    snprintf(meshInfo, sizeof(meshInfo), "Ch %u | %.1fC", (unsigned)d.mesh.channel, d.mesh.cpuTempC);
+    _gfx->drawString(meshInfo, cardX[2] + cardW / 2, cardY + 236);
+    char pktInfo[36];
+    snprintf(pktInfo, sizeof(pktInfo), "TX:%u  RX:%u", (unsigned)d.mesh.txPackets, (unsigned)d.mesh.rxPackets);
+    _gfx->drawString(pktInfo, cardX[2] + cardW / 2, cardY + 262);
+
+    drawToast();
+}
+
+// ============================================================================
+// Subsetting 1: Set Wi-Fi
+// ============================================================================
+void DashboardUI::drawSettingsWifi(const SettingsViewData &d,
+                                   const std::vector<WifiScanItem> &scanList,
+                                   bool scanning) {
+    if (!_gfx) return;
+    _view = ScreenView::SETTINGS_WIFI;
+    drawSettingsHeader("Set Wi-Fi");
+    _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
+
+    // Left Card: Current Wi-Fi Config
+    _gfx->fillRoundRect(20, 80, 372, 344, 14, COL_CARD_OFF);
+    _gfx->drawRoundRect(20, 80, 372, 344, 14, COL_BORDER_OFF);
+
+    drawBadge(36, 94, 140, 30,
+              d.wifiConnected ? "Connected" : (d.wifiConnecting ? "Connecting" : "AP Mode"),
+              d.wifiConnected ? 0x12A5 : 0x71A0,
+              d.wifiConnected ? COL_OK : COL_YELLOW);
+
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    _gfx->drawString("SSID", 36, 146);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    String ssidShown = d.wifiSsid.isEmpty() ? "(not set)" : ConfigStore::sanitizeAscii(d.wifiSsid, 18);
+    _gfx->drawString(ssidShown.c_str(), 36, 170);
+    drawButton(284, 144, 92, 38, "Edit", COL_CYAN, TFT_BLACK, COL_CYAN);
+
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    _gfx->drawString("Password", 36, 206);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    _gfx->drawString(d.hasWifiPass ? "********" : "(empty)", 36, 230);
+    drawButton(284, 204, 92, 38, "Edit", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED);
+
+    _gfx->drawFastHLine(36, 260, 340, COL_BORDER_OFF);
+
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    char line1[48], line2[48];
+    snprintf(line1, sizeof(line1), "IP: %s", d.ipStr.c_str());
+    snprintf(line2, sizeof(line2), "Channel: %u   |   RSSI: %d dBm",
+             (unsigned)d.wifiChannel, d.wifiConnected ? (int)d.rssi : 0);
+    _gfx->drawString(line1, 36, 286);
+    _gfx->drawString(line2, 36, 316);
+
+    drawButton(36, 356, 162, 50, "Reconnect", COL_OK, TFT_BLACK, COL_OK);
+    drawButton(214, 356, 162, 50, "Start AP", COL_BORDER_OFF, COL_YELLOW, COL_WARN);
+
+    // Right Card: Nearby Wi-Fi Networks Scanner
+    _gfx->fillRoundRect(408, 80, 372, 344, 14, COL_CARD_OFF);
+    _gfx->drawRoundRect(408, 80, 372, 344, 14, COL_BORDER_OFF);
+
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    _gfx->drawString("Nearby Wi-Fi", 424, 110);
+    drawButton(668, 92, 96, 38, scanning ? "..." : "Scan", COL_CYAN, TFT_BLACK, COL_CYAN);
+
+    _wifiScanCount = (uint8_t)min((size_t)5, scanList.size());
+    if (scanning) {
+        _gfx->setTextDatum(middle_center);
+        _gfx->setFont(&fonts::FreeSans12pt7b);
+        _gfx->setTextColor(COL_WARN);
+        _gfx->drawString("Scanning networks...", 594, 260);
+    } else if (_wifiScanCount == 0) {
+        _gfx->setTextDatum(middle_center);
+        _gfx->setFont(&fonts::FreeSans9pt7b);
+        _gfx->setTextColor(COL_TEXT_MUTED);
+        _gfx->drawString("Tap 'Scan' to list nearby Wi-Fi", 594, 240);
+        _gfx->drawString("Tap any network to enter password", 594, 270);
+    } else {
+        for (uint8_t i = 0; i < _wifiScanCount; i++) {
+            int16_t ry = 144 + i * 54;
+            _gfx->fillRoundRect(424, ry, 340, 44, 8, COL_BG);
+            _gfx->drawRoundRect(424, ry, 340, 44, 8, COL_BORDER_OFF);
+
+            _gfx->setFont(&fonts::FreeSansBold9pt7b);
+            _gfx->setTextDatum(middle_left);
+            _gfx->setTextColor(COL_TEXT_MAIN);
+            String nm = ConfigStore::sanitizeAscii(scanList[i].ssid, 20);
+            _gfx->drawString(nm.c_str(), 438, ry + 22);
+
+            char rssiBuf[16];
+            snprintf(rssiBuf, sizeof(rssiBuf), "%d dBm", (int)scanList[i].rssi);
+            _gfx->setFont(&fonts::FreeSans9pt7b);
+            _gfx->setTextDatum(middle_right);
+            _gfx->setTextColor(scanList[i].rssi > -65 ? COL_OK : COL_WARN);
+            _gfx->drawString(rssiBuf, 752, ry + 22);
+        }
+    }
+
+    drawToast();
+}
+
+// ============================================================================
+// Subsetting 2: Set Home Assistant
+// ============================================================================
+void DashboardUI::drawSettingsHA(const SettingsViewData &d) {
+    if (!_gfx) return;
+    _view = ScreenView::SETTINGS_HA;
+    drawSettingsHeader("Set Home Assistant");
+    _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
+
+    _gfx->fillRoundRect(28, 82, 744, 340, 16, COL_CARD_OFF);
+    _gfx->drawRoundRect(28, 82, 744, 340, 16, COL_BORDER_OFF);
+
+    char badgeTxt[40];
+    if (d.haConnected) {
+        snprintf(badgeTxt, sizeof(badgeTxt), "Connected (%u entities)", (unsigned)d.haEntityCount);
+    } else {
+        strncpy(badgeTxt, d.haStatusMsg.c_str(), sizeof(badgeTxt) - 1);
+        badgeTxt[sizeof(badgeTxt) - 1] = '\0';
+    }
+    drawBadge(48, 98, 280, 32, badgeTxt,
+              d.haConnected ? 0x12A5 : 0x71A0,
+              d.haConnected ? COL_OK : COL_YELLOW);
+
+    // HA URL row
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    _gfx->drawString("Home Assistant URL:", 48, 160);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    String uShown = ConfigStore::sanitizeAscii(d.haUrl, 34);
+    _gfx->drawString(uShown.c_str(), 48, 190);
+    drawButton(590, 152, 160, 48, "Edit URL", COL_CYAN, TFT_BLACK, COL_CYAN);
+
+    // Token row
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    _gfx->drawString("Long-Lived Access Token:", 48, 232);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    _gfx->setTextColor(d.hasHaToken ? COL_OK : COL_WARN);
+    _gfx->drawString(d.hasHaToken ? "Saved (configured)" : "Not set yet", 48, 262);
+    drawButton(590, 224, 160, 48, "Edit Token", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED);
+
+    // Browser helper hint
+    _gfx->drawFastHLine(48, 294, 704, COL_BORDER_OFF);
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_CYAN);
+    char tip[96];
+    snprintf(tip, sizeof(tip), "Tip: Easily paste long HA tokens & edit 4x2 tiles at  %s", d.webUrl.c_str());
+    _gfx->drawString(tip, 48, 318);
+
+    // Action buttons
+    drawButton(48,  348, 218, 54, "Reconnect HA", COL_OK, TFT_BLACK, COL_OK);
+    drawButton(291, 348, 218, 54, "Auto-Fill Tiles", COL_CYAN, TFT_BLACK, COL_CYAN);
+    drawButton(534, 348, 218, 54, "Dashboard", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED);
+
+    drawToast();
+}
+
+// ============================================================================
+// Subsetting 3: Set UniversalMesh (Sensor Node)
+// ============================================================================
+void DashboardUI::drawSettingsUM(const SettingsViewData &d) {
+    if (!_gfx) return;
+    _view = ScreenView::SETTINGS_UM;
+    drawSettingsHeader("Set UniversalMesh");
+    _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
+
+    // Top Enable/Disable Toggle Banner
+    _gfx->fillRoundRect(20, 76, 760, 68, 14, COL_CARD_OFF);
+    _gfx->drawRoundRect(20, 76, 760, 68, 14, d.mesh.enabled ? COL_OK : COL_BORDER_OFF);
+
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    _gfx->drawString("UniversalMesh Sensor Node", 40, 98);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    _gfx->drawString("Acts as ESP-NOW sensor node & Wijk client when switched ON", 40, 125);
+
+    drawButton(612, 88, 150, 44,
+               d.mesh.enabled ? "ON" : "OFF",
+               d.mesh.enabled ? COL_OK : COL_BORDER_OFF,
+               d.mesh.enabled ? TFT_BLACK : COL_TEXT_MUTED,
+               d.mesh.enabled ? TFT_WHITE : COL_TEXT_MUTED,
+               true);
+
+    // Left Card: Live Sensor Node Status
+    _gfx->fillRoundRect(20, 158, 372, 268, 14, COL_CARD_OFF);
+    _gfx->drawRoundRect(20, 158, 372, 268, 14, COL_BORDER_OFF);
+
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setTextColor(COL_PURPLE);
+    _gfx->drawString("Sensor Node Status", 36, 180);
+
+    drawBadge(240, 166, 136, 28,
+              !d.mesh.enabled ? "Disabled" : (d.mesh.registered ? "Wijk Joined" : "Scanning..."),
+              !d.mesh.enabled ? COL_BORDER_OFF : (d.mesh.registered ? 0x12A5 : 0x71A0),
+              !d.mesh.enabled ? COL_TEXT_MUTED : (d.mesh.registered ? COL_OK : COL_YELLOW));
+
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    char b1[56], b2[56], b3[56], b4[56], b5[56], b6[56], b7[56];
+    snprintf(b1, sizeof(b1), "Local MAC: %s", d.mesh.localMac);
+    snprintf(b2, sizeof(b2), "Home Wijk: %s",
+             d.mesh.homeWijkName[0] ? d.mesh.homeWijkName : d.mesh.homeWijkMac);
+    snprintf(b3, sizeof(b3), "Mesh Ch: %s (0x%04X)",
+             d.mesh.meshChannel, (unsigned)d.mesh.channelHash);
+    const char *encLabel = !d.mesh.encrypted
+                               ? "Public (Ch 1)"
+                               : ((d.mesh.hasSalt && d.mesh.hasNetworkKey)
+                                      ? "lowsecc (Key+Salt)"
+                                      : (d.mesh.hasNetworkKey ? "lowsecc (Key)"
+                                                              : (d.mesh.hasSalt ? "lowsecc (Salt)" : "lowsecc (Default)")));
+    snprintf(b4, sizeof(b4), "Enc: %s", encLabel);
+    snprintf(b5, sizeof(b5), "RF Ch: %u  |  CPU: %.1f C",
+             (unsigned)d.mesh.channel, d.mesh.cpuTempC);
+    snprintf(b6, sizeof(b6), "TX:%u  RX:%u  Fwd:%u  112:%u",
+             (unsigned)d.mesh.txPackets, (unsigned)d.mesh.rxPackets,
+             (unsigned)d.mesh.forwarded, (unsigned)d.mesh.emergency112);
+    if (d.mesh.lastTxAgeSec >= 0) {
+        snprintf(b7, sizeof(b7), "Sensor #%u: %s (%ds ago)",
+                 (unsigned)d.mesh.sensorTxCount,
+                 d.mesh.lastTxOk ? "ACK" : "sent",
+                 (int)d.mesh.lastTxAgeSec);
+    } else {
+        snprintf(b7, sizeof(b7), "Last RX: %s",
+                 d.mesh.lastRxMsg[0] ? ConfigStore::sanitizeAscii(d.mesh.lastRxMsg, 24).c_str() : "(none)");
+    }
+
+    _gfx->drawString(b1, 36, 214);
+    _gfx->drawString(b2, 36, 242);
+    _gfx->setTextColor(COL_CYAN);
+    _gfx->drawString(b3, 36, 270);
+    _gfx->setTextColor(d.mesh.encrypted ? COL_OK : COL_WARN);
+    _gfx->drawString(b4, 36, 298);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    _gfx->drawString(b5, 36, 326);
+    _gfx->drawString(b6, 36, 354);
+    _gfx->setTextColor(d.mesh.lastTxOk ? COL_OK : COL_TEXT_MUTED);
+    _gfx->drawString(b7, 36, 386);
+
+    // Right Card: Node Parameters, Channel & Encryption Controls
+    _gfx->fillRoundRect(408, 158, 372, 268, 14, COL_CARD_OFF);
+    _gfx->drawRoundRect(408, 158, 372, 268, 14, COL_BORDER_OFF);
+
+    // Row 1: Node Name
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    _gfx->drawString("Node:", 422, 186);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    _gfx->drawString(ConfigStore::sanitizeAscii(d.mesh.nodeName, 16).c_str(), 484, 186);
+    drawButton(680, 168, 86, 36, "Edit", COL_CYAN, TFT_BLACK, COL_CYAN);
+
+    // Row 2: Mesh Channel (logical channel: "1" or custom)
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    _gfx->drawString("Mesh Ch:", 422, 230);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setTextColor(COL_CYAN);
+    _gfx->drawString(ConfigStore::sanitizeAscii(d.mesh.meshChannel, 14).c_str(), 508, 230);
+    drawButton(680, 212, 86, 36, "Edit", COL_CYAN, TFT_BLACK, COL_CYAN);
+
+    // Row 3: Encryption (Salt & Network Key)
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSans9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    _gfx->drawString("Crypto:", 422, 274);
+    drawButton(506, 256, 124, 36, d.mesh.hasSalt ? "Salt *" : "Set Salt",
+               d.mesh.hasSalt ? 0x12A5 : COL_BORDER_OFF,
+               d.mesh.hasSalt ? COL_OK : COL_TEXT_MAIN,
+               d.mesh.hasSalt ? COL_OK : COL_TEXT_MUTED);
+    drawButton(642, 256, 124, 36, d.mesh.hasNetworkKey ? "Key *" : "Set Key",
+               d.mesh.hasNetworkKey ? 0x12A5 : COL_BORDER_OFF,
+               d.mesh.hasNetworkKey ? COL_OK : COL_TEXT_MAIN,
+               d.mesh.hasNetworkKey ? COL_OK : COL_TEXT_MUTED);
+
+    // Row 4: Sensor Interval & Fallback RF Channel
+    char intStr[20], chStr[16];
+    snprintf(intStr, sizeof(intStr), "%us", (unsigned)d.mesh.intervalSec);
+    snprintf(chStr, sizeof(chStr), "RF %u", (unsigned)d.mesh.channel);
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    _gfx->drawString(intStr, 422, 322);
+    drawButton(476, 304, 48, 36, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(530, 304, 48, 36, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    _gfx->drawString(chStr, 594, 322);
+    drawButton(660, 304, 48, 36, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(716, 304, 48, 36, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+
+    // Actions
+    drawButton(422, 360, 166, 52, "Scan Wijks",
+               d.mesh.enabled ? COL_CYAN : COL_BORDER_OFF,
+               d.mesh.enabled ? TFT_BLACK : COL_TEXT_MUTED,
+               d.mesh.enabled ? COL_CYAN : COL_BORDER_OFF);
+    drawButton(600, 360, 166, 52, "Send Sensor",
+               d.mesh.enabled ? COL_OK : COL_BORDER_OFF,
+               d.mesh.enabled ? TFT_BLACK : COL_TEXT_MUTED,
+               d.mesh.enabled ? COL_OK : COL_BORDER_OFF);
+
+    drawToast();
+}
+
+// ============================================================================
+// Full-Screen 112 Emergency Alert Overlay
+// ============================================================================
+void DashboardUI::drawEmergency112(const char *fromMac, const char *message, const char *timeStr) {
+    if (!_gfx) return;
+    _view = ScreenView::EMERGENCY_112;
+
+    const uint16_t COL_EMG_BG   = 0x9800; // Deep crimson
+    const uint16_t COL_EMG_CARD = 0x5800; // Dark red card
+
+    _gfx->fillScreen(COL_EMG_BG);
+    // High-visibility warning border
+    for (int i = 0; i < 6; i++) {
+        _gfx->drawRect(i, i, SCREEN_W - 2 * i, SCREEN_H - 2 * i, (i < 3) ? COL_YELLOW : TFT_WHITE);
+    }
+
+    // Warning triangle icon + 112 EMERGENCY title
+    int16_t tx = 132, ty = 64;
+    _gfx->fillTriangle(tx, ty - 28, tx - 30, ty + 24, tx + 30, ty + 24, COL_YELLOW);
+    _gfx->fillRect(tx - 4, ty - 12, 8, 18, TFT_BLACK);
+    _gfx->fillCircle(tx, ty + 14, 4, TFT_BLACK);
+
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSansBold24pt7b);
+    _gfx->setTextColor(TFT_WHITE);
+    _gfx->drawString("112 EMERGENCY", 184, 66);
+
+    // Metadata strip (sender MAC + clock)
+    char meta[80];
+    snprintf(meta, sizeof(meta), "UniversalMesh Ch 112   |   From: %s   |   Time: %s",
+             (fromMac && *fromMac) ? fromMac : "Unknown",
+             (timeStr && *timeStr) ? timeStr : "--:--");
+    _gfx->setTextDatum(middle_center);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setTextColor(COL_YELLOW);
+    _gfx->drawString(meta, SCREEN_W / 2, 114);
+
+    // Message box with simple word wrapping
+    _gfx->fillRoundRect(34, 138, 732, 232, 16, COL_EMG_CARD);
+    _gfx->drawRoundRect(34, 138, 732, 232, 16, COL_YELLOW);
+    _gfx->drawRoundRect(35, 139, 730, 230, 15, COL_YELLOW);
+
+    String clean = ConfigStore::sanitizeAscii(message ? String(message) : String("EMERGENCY ALERT"), 220);
+    if (clean.isEmpty()) clean = "EMERGENCY ALERT";
+
+    _gfx->setFont(clean.length() <= 64 ? (const lgfx::IFont *)&fonts::FreeSansBold18pt7b
+                                       : (const lgfx::IFont *)&fonts::FreeSansBold12pt7b);
+    int16_t lineH = (clean.length() <= 64) ? 44 : 32;
+    int16_t maxW = 684;
+
+    // Word-wrap into lines
+    std::vector<String> lines;
+    String curLine;
+    int pos = 0;
+    while (pos < (int)clean.length()) {
+        int nextSp = clean.indexOf(' ', pos);
+        if (nextSp < 0) nextSp = clean.length();
+        String word = clean.substring(pos, nextSp);
+        String cand = curLine.isEmpty() ? word : (curLine + " " + word);
+        if (_gfx->textWidth(cand.c_str()) > maxW && !curLine.isEmpty()) {
+            lines.push_back(curLine);
+            curLine = word;
+        } else {
+            curLine = cand;
+        }
+        pos = nextSp + 1;
+        if (lines.size() >= 5) break;
+    }
+    if (!curLine.isEmpty() && lines.size() < 6) {
+        lines.push_back(curLine);
+    }
+
+    int16_t totalH = (int16_t)lines.size() * lineH;
+    int16_t startY = 138 + (232 - totalH) / 2 + lineH / 2;
+    _gfx->setTextDatum(middle_center);
+    _gfx->setTextColor(TFT_WHITE);
+    for (size_t i = 0; i < lines.size(); i++) {
+        _gfx->drawString(lines[i].c_str(), SCREEN_W / 2, startY + (int16_t)i * lineH);
+    }
+
+    // Big Acknowledge / Dismiss button
+    drawButton(220, 390, 360, 64, "ACKNOWLEDGE / DISMISS", COL_YELLOW, TFT_BLACK, TFT_WHITE, true);
+}
+
+// ============================================================================
+// On-Screen Touch Keyboard (800x480)
+// ============================================================================
+const char *DashboardUI::kbRowChars(int row) const {
+    if (_kbSym) {
+        if (row == 0) return "1234567890";
+        if (row == 1) return "@#$_&-+()/";
+        return "*\"':;!?.,=";
+    }
+    if (_kbShift) {
+        if (row == 0) return "QWERTYUIOP";
+        if (row == 1) return "ASDFGHJKL:";
+        return "ZXCVBNM.-_";
+    }
+    if (row == 0) return "qwertyuiop";
+    if (row == 1) return "asdfghjkl:";
+    return "zxcvbnm.-_";
+}
+
+void DashboardUI::openKeyboard(const char *prompt, const String &initialValue, bool maskValue) {
+    _view = ScreenView::KEYBOARD;
+    strncpy(_kbPrompt, prompt ? prompt : "Edit Text", sizeof(_kbPrompt) - 1);
+    _kbPrompt[sizeof(_kbPrompt) - 1] = '\0';
+    _kbText = initialValue;
+    _kbMask = maskValue;
+    _kbShift = false;
+    _kbSym = false;
+    drawKeyboard();
+}
+
+void DashboardUI::keyboardAppend(char c) {
+    if (_kbText.length() < 240) {
+        _kbText += c;
+        drawKeyboard();
+    }
+}
+
+void DashboardUI::keyboardBackspace() {
+    if (_kbText.length() > 0) {
+        _kbText.remove(_kbText.length() - 1);
+        drawKeyboard();
+    }
+}
+
+void DashboardUI::keyboardClear() {
+    _kbText = "";
+    drawKeyboard();
+}
+
+void DashboardUI::keyboardToggleShift() {
+    _kbShift = !_kbShift;
+    drawKeyboard();
+}
+
+void DashboardUI::keyboardToggleSymbols() {
+    _kbSym = !_kbSym;
+    drawKeyboard();
+}
+
+void DashboardUI::drawKeyboard() {
+    if (!_gfx) return;
+    _gfx->fillScreen(COL_BG);
+
+    // Top bar
+    _gfx->fillRect(0, 0, SCREEN_W, 64, COL_BAR);
+    _gfx->drawFastHLine(0, 63, SCREEN_W, COL_BORDER_OFF);
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    _gfx->setTextColor(COL_CYAN);
+    _gfx->drawString(_kbPrompt, 20, 32);
+
+    drawButton(554, 10, 110, 44, "Cancel", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED);
+    drawButton(676, 10, 110, 44, "Save", COL_OK, TFT_BLACK, COL_OK);
+
+    // Input box
+    _gfx->fillRoundRect(16, 76, 768, 56, 10, COL_CARD_OFF);
+    _gfx->drawRoundRect(16, 76, 768, 56, 10, COL_CYAN);
+
+    String shown;
+    if (_kbMask) {
+        for (size_t i = 0; i < _kbText.length(); i++) shown += '*';
+    } else {
+        shown = _kbText;
+    }
+    if (shown.length() > 42) {
+        shown = "..." + shown.substring(shown.length() - 39);
+    }
+    shown += "_";
+
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    _gfx->drawString(shown.c_str(), 30, 104);
+
+    drawButton(692, 84, 82, 40, "Clear", COL_BORDER_OFF, COL_WARN, COL_BORDER_OFF);
+
+    // 3 character rows (10 keys per row)
+    for (int r = 0; r < 3; r++) {
+        const char *chars = kbRowChars(r);
+        int16_t y = 148 + r * 78;
+        for (int c = 0; c < 10; c++) {
+            int16_t x = 14 + c * 78;
+            char s[2] = {chars[c], '\0'};
+            drawButton(x, y, 70, 68, s, COL_CARD_OFF, COL_TEXT_MAIN, COL_BORDER_OFF, true);
+        }
+    }
+
+    // Bottom control row (y = 382, h = 76)
+    drawButton(14,  382, 118, 76, _kbSym ? "ABC" : "123#", COL_BORDER_OFF, COL_CYAN, COL_BORDER_OFF, true);
+    drawButton(142, 382, 118, 76, "SHIFT",
+               _kbShift ? COL_CYAN : COL_BORDER_OFF,
+               _kbShift ? TFT_BLACK : COL_TEXT_MAIN,
+               COL_BORDER_OFF, false);
+    drawButton(270, 382, 240, 76, "SPACE", COL_CARD_OFF, COL_TEXT_MUTED, COL_BORDER_OFF, false);
+    drawButton(520, 382, 70,  76, "/", COL_CARD_OFF, COL_TEXT_MAIN, COL_BORDER_OFF, true);
+    drawButton(600, 382, 70,  76, ".", COL_CARD_OFF, COL_TEXT_MAIN, COL_BORDER_OFF, true);
+    drawButton(680, 382, 106, 76, "BKSP", COL_ERR, TFT_WHITE, COL_ERR, false);
+}
+
+// ============================================================================
+// Hit Testing across all Views
+// ============================================================================
+static bool inRect(int16_t x, int16_t y, int16_t rx, int16_t ry, int16_t rw, int16_t rh) {
+    return x >= rx && x <= rx + rw && y >= ry && y <= ry + rh;
+}
+
+HitResult DashboardUI::hitTest(int16_t x, int16_t y) const {
+    HitResult r;
+
+    // 0. Full-screen 112 Emergency Alert (tap Dismiss button)
+    if (_view == ScreenView::EMERGENCY_112) {
+        if (inRect(x, y, 200, 376, 400, 88)) {
+            r.area = HitArea::EMERGENCY_DISMISS;
+        }
+        return r;
+    }
+
+    // 1. Keyboard mode
+    if (_view == ScreenView::KEYBOARD) {
+        if (inRect(x, y, 550, 4, 118, 56)) { r.area = HitArea::KB_CANCEL; return r; }
+        if (inRect(x, y, 672, 4, 118, 56)) { r.area = HitArea::KB_SAVE; return r; }
+        if (inRect(x, y, 688, 80, 90, 48)) { r.area = HitArea::KB_CLEAR; return r; }
+
+        for (int row = 0; row < 3; row++) {
+            int16_t ry = 148 + row * 78;
+            if (y >= ry - 2 && y <= ry + 70) {
+                const char *chars = kbRowChars(row);
+                for (int col = 0; col < 10; col++) {
+                    int16_t rx = 14 + col * 78;
+                    if (x >= rx - 2 && x <= rx + 72) {
+                        r.area = HitArea::KB_KEY;
+                        r.keyChar = chars[col];
+                        return r;
+                    }
+                }
+            }
+        }
+        if (y >= 378 && y <= 464) {
+            if (inRect(x, y, 10,  378, 126, 84)) { r.area = HitArea::KB_SYM; return r; }
+            if (inRect(x, y, 138, 378, 126, 84)) { r.area = HitArea::KB_SHIFT; return r; }
+            if (inRect(x, y, 266, 378, 248, 84)) { r.area = HitArea::KB_SPACE; return r; }
+            if (inRect(x, y, 516, 378, 78,  84)) { r.area = HitArea::KB_KEY; r.keyChar = '/'; return r; }
+            if (inRect(x, y, 596, 378, 78,  84)) { r.area = HitArea::KB_KEY; r.keyChar = '.'; return r; }
+            if (inRect(x, y, 676, 378, 114, 84)) { r.area = HitArea::KB_BKSP; return r; }
+        }
+        return r;
+    }
+
+    // 2. Settings Views (shared Back button in top-left)
+    if (_view == ScreenView::SETTINGS_MENU || _view == ScreenView::SETTINGS_WIFI ||
+        _view == ScreenView::SETTINGS_HA   || _view == ScreenView::SETTINGS_UM) {
+        if (inRect(x, y, 0, 0, 150, BAR_H + 8)) {
+            r.area = HitArea::SETTINGS_BACK;
+            return r;
+        }
+        if (_view == ScreenView::SETTINGS_MENU) {
+            if (inRect(x, y, 22,  92, 238, 324)) { r.area = HitArea::MENU_WIFI; return r; }
+            if (inRect(x, y, 281, 92, 238, 324)) { r.area = HitArea::MENU_HA; return r; }
+            if (inRect(x, y, 540, 92, 238, 324)) { r.area = HitArea::MENU_UM; return r; }
+            return r;
+        }
+        if (_view == ScreenView::SETTINGS_WIFI) {
+            if (inRect(x, y, 280, 140, 100, 46)) { r.area = HitArea::WIFI_EDIT_SSID; return r; }
+            if (inRect(x, y, 280, 200, 100, 46)) { r.area = HitArea::WIFI_EDIT_PASS; return r; }
+            if (inRect(x, y, 32,  352, 170, 58)) { r.area = HitArea::WIFI_RECONNECT; return r; }
+            if (inRect(x, y, 210, 352, 170, 58)) { r.area = HitArea::WIFI_START_AP; return r; }
+            if (inRect(x, y, 662, 88,  108, 46)) { r.area = HitArea::WIFI_SCAN; return r; }
+            for (uint8_t i = 0; i < _wifiScanCount; i++) {
+                int16_t ry = 144 + i * 54;
+                if (inRect(x, y, 420, ry - 2, 348, 48)) {
+                    r.area = HitArea::WIFI_PICK_NET;
+                    r.index = (int8_t)i;
+                    return r;
+                }
+            }
+            return r;
+        }
+        if (_view == ScreenView::SETTINGS_HA) {
+            if (inRect(x, y, 586, 148, 168, 56)) { r.area = HitArea::HA_EDIT_URL; return r; }
+            if (inRect(x, y, 586, 220, 168, 56)) { r.area = HitArea::HA_EDIT_TOKEN; return r; }
+            if (inRect(x, y, 44,  344, 226, 62)) { r.area = HitArea::HA_RECONNECT; return r; }
+            if (inRect(x, y, 287, 344, 226, 62)) { r.area = HitArea::HA_AUTOFILL; return r; }
+            if (inRect(x, y, 530, 344, 226, 62)) { r.area = HitArea::HA_GO_DASH; return r; }
+            return r;
+        }
+        if (_view == ScreenView::SETTINGS_UM) {
+            if (inRect(x, y, 596, 78,  180, 64)) { r.area = HitArea::UM_TOGGLE; return r; }
+            if (inRect(x, y, 676, 164, 94,  44)) { r.area = HitArea::UM_EDIT_NAME; return r; }
+            if (inRect(x, y, 676, 208, 94,  44)) { r.area = HitArea::UM_EDIT_MESH_CH; return r; }
+            if (inRect(x, y, 502, 252, 132, 44)) { r.area = HitArea::UM_EDIT_SALT; return r; }
+            if (inRect(x, y, 638, 252, 132, 44)) { r.area = HitArea::UM_EDIT_NETKEY; return r; }
+            if (inRect(x, y, 472, 300, 54,  44)) { r.area = HitArea::UM_INT_DEC; return r; }
+            if (inRect(x, y, 528, 300, 54,  44)) { r.area = HitArea::UM_INT_INC; return r; }
+            if (inRect(x, y, 656, 300, 54,  44)) { r.area = HitArea::UM_CH_DEC; return r; }
+            if (inRect(x, y, 712, 300, 54,  44)) { r.area = HitArea::UM_CH_INC; return r; }
+            if (inRect(x, y, 418, 356, 174, 60)) { r.area = HitArea::UM_SCAN_WIJKS; return r; }
+            if (inRect(x, y, 596, 356, 174, 60)) { r.area = HitArea::UM_SEND_NOW; return r; }
+            return r;
+        }
+    }
+
+    // 3. Dashboard / Setup Header bar
+    if (y <= BAR_H + 8) {
+        if (x >= SET_X - 4 && x <= SET_X + SET_W + 4) {
+            r.area = HitArea::OPEN_SETTINGS;
+            return r;
+        }
+        if (x >= BRI_X - 4 && x <= BRI_X + BRI_W + 4) {
+            r.area = HitArea::BRIGHTNESS;
+            return r;
+        }
+        if (x >= PREV_X - 8 && x < (PREV_X + PREV_W + NEXT_X) / 2) {
+            r.area = HitArea::NAV_PREV;
+            return r;
+        }
+        if (x >= (PREV_X + PREV_W + NEXT_X) / 2) {
+            r.area = HitArea::NAV_NEXT;
+            return r;
+        }
+        r.area = HitArea::NAV_NEXT;
+        return r;
+    }
+
+    if (_view == ScreenView::SETUP) {
+        r.area = HitArea::SETUP_TAP;
+        return r;
+    }
+
+    for (uint8_t i = 0; i < TILE_COUNT; i++) {
+        int16_t tx = TILE_X[i % TILE_COLS];
+        int16_t ty = TILE_Y[i / TILE_COLS];
+        if (x >= tx - 4 && x <= tx + TILE_W + 4 && y >= ty - 4 && y <= ty + TILE_H + 4) {
+            if (_tiles[i].defined) {
+                r.area = HitArea::TILE;
+                r.index = (int8_t)i;
+            }
+            return r;
+        }
+    }
+
+    return r;
+}

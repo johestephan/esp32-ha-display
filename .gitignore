@@ -1,0 +1,38 @@
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+
+# Build artifacts
+*.bin
+*.elf
+*.hex
+*.map
+*.o
+*.d
+*.a
+
+# Arduino IDE
+build/
+*.bak
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Local runtime configs & secrets (never commit!)
+config.json
+secrets.h
+um_config.h
+*.local.json
+daemon.log
+
+# Editors & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*~

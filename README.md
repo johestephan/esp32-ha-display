@@ -1,3 +1,7 @@
+![Imagined by a human, created by AI — Gemini & Antigravity](https://img.shields.io/badge/Imagined_by_a_human-Created_by_AI_(Gemini_%26_Antigravity)-4285F4?style=for-the-badge&logo=google-gemini&logoColor=white)
+
+> *Imagined by a human, created by AI — built with **Gemini** & **Antigravity**.*
+
 # esp32-ha-display
 
 Multi-display **Home Assistant touchscreen dashboard** firmware suite—with built-in **[UniversalMesh v2](https://github.com/johestephan/UniversalMesh) sensor node** support on ESP32 targets and a companion bridge for Arduino displays.

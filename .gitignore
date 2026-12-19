@@ -30,6 +30,10 @@ um_config.h
 *.local.json
 daemon.log
 
+# Local announcement blog post & rendered assets
+blog.html
+blog_assets/
+
 # Editors & OS
 .vscode/
 .idea/

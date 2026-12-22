@@ -30,6 +30,7 @@ struct MeshStatusSnapshot {
     int32_t lastTxAgeSec = -1;
     char lastEvent[36] = "";
     char lastRxMsg[96] = "";
+    char umVersion[20] = UM_VERSION;
 };
 
 class UniversalMeshNode {
@@ -39,8 +40,11 @@ public:
 
     using IncomingCallback = std::function<void(bool isEmergency112, const char *fromMac,
                                                 const char *channel, const char *text)>;
+    using OtaRequestCallback = std::function<void(uint8_t op, uint32_t counter, const char *url)>;
 
     void setIncomingCallback(IncomingCallback cb) { _onIncoming = cb; }
+    void setOtaRequestCallback(OtaRequestCallback cb) { _onOtaRequest = cb; }
+    bool reportOtaStatus(uint8_t state, uint32_t counter = 0, const char *detail = nullptr);
 
     void applyConfig(const AppConfig &cfg, uint8_t activeWifiChannel);
     void syncWifiChannel(uint8_t activeWifiChannel);
@@ -73,11 +77,14 @@ private:
     char _lastRxMsg[96] = "";
 
     IncomingCallback _onIncoming;
+    OtaRequestCallback _onOtaRequest;
 
     void configureMeshChannels();
     void startMesh(uint8_t ch);
     void handleV2Message(const MeshPacketV2 *pkt, const uint8_t *payload, size_t len,
                          bool isEmergency112, const uint8_t *senderMac);
+    void handleOtaRequest(const UMOtaCmdPayload *cmd, const uint8_t originWijkMac[6]);
     static void staticV2Callback(const MeshPacketV2 *pkt, const uint8_t *payload, size_t len,
                                  bool isEmergency112, const uint8_t *senderMac);
+    static void staticOtaCallback(const UMOtaCmdPayload *cmd, const uint8_t originWijkMac[6]);
 };

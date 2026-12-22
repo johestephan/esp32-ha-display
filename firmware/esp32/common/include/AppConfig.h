@@ -4,6 +4,10 @@
 #include <ArduinoJson.h>
 #include <vector>
 
+#ifndef FW_VERSION
+#define FW_VERSION "1.3.2"
+#endif
+
 struct TileConfig {
     String entityId;
     String label;
@@ -30,6 +34,29 @@ struct AppConfig {
     bool dndSchedule = false;        // Auto-DnD during quiet hours (NTP)
     uint8_t dndStartHour = 22;       // Quiet hours start (0..23)
     uint8_t dndEndHour = 7;          // Quiet hours end (0..23)
+
+    // Bedroom True-Dark Alarm Clock mode (ideal for Waveshare 3.5" & bedroom panels)
+    bool alarmHomeEnabled = false;   // When true, True Dark Alarm Clock is the first screen!
+    uint16_t alarmIdleSec = 60;      // Auto-switch to True Dark Night Clock after idle (0=off, default 60s = 1 min)
+    bool alarmEnabled = false;       // Daily/weekday alarm armed
+    uint8_t alarmHour = 7;           // Alarm hour (0..23)
+    uint8_t alarmMinute = 0;         // Alarm minute (0..59)
+    uint8_t alarmRepeat = 1;         // 0=Once, 1=Daily, 2=Weekdays (Mon-Fri)
+    uint8_t alarmSnoozeMin = 9;      // Snooze duration (1..30 min)
+    uint8_t alarmNightBri = 3;       // True Dark clock brightness (1..25%)
+    uint8_t alarmColor = 0;          // 0=Deep Red, 1=Dim Amber, 2=Dim Emerald, 3=Dim Gray
+    String alarmSensorEntity;        // Optional bedroom temp/humidity HA entity
+
+    // Voice Assistant ("Okay Nabu" on-device wake word + Home Assistant Assist)
+    bool voiceEnabled = true;        // Listen for "Okay Nabu" wake word on-device
+    bool voiceTtsEnabled = true;     // Play spoken Assist TTS responses & wake chimes
+    uint8_t voiceMicGain = 6;        // Digital PDM microphone boost (1..16, default 6x)
+
+    // Web UI Security & OTA Firmware Update settings
+    String webUser = "admin";        // HTTP Basic Auth username (default: admin)
+    String webPass = "admin";        // HTTP Basic Auth password (default: admin, changeable)
+    String otaUrl = "https://github.com/johestephan/esp32-ha-display/releases/latest/download/crowpanel_advance_7.bin";
+    String otaTriggerEntity = "input_button.ha_display_ota"; // Optional HA button entity to trigger OTA
 
     // UniversalMesh sensor node settings (enabled by default)
     bool umEnabled = true;

@@ -31,6 +31,21 @@ void ConfigStore::ensureValidPages(AppConfig &cfg) {
     }
     if (cfg.dndStartHour > 23) cfg.dndStartHour = 22;
     if (cfg.dndEndHour > 23)   cfg.dndEndHour = 7;
+    if (cfg.alarmHour > 23)    cfg.alarmHour = 7;
+    if (cfg.alarmMinute > 59)  cfg.alarmMinute = 0;
+    if (cfg.alarmRepeat > 2)   cfg.alarmRepeat = 1;
+    if (cfg.alarmSnoozeMin < 1 || cfg.alarmSnoozeMin > 30) cfg.alarmSnoozeMin = 9;
+    if (cfg.alarmNightBri < 1 || cfg.alarmNightBri > 30)   cfg.alarmNightBri = 3;
+    if (cfg.alarmColor > 3)    cfg.alarmColor = 0;
+    if (cfg.voiceMicGain < 1 || cfg.voiceMicGain > 16) cfg.voiceMicGain = 6;
+    if (cfg.webUser.isEmpty()) cfg.webUser = "admin";
+    if (cfg.webPass.isEmpty()) cfg.webPass = "admin";
+    if (cfg.otaUrl.isEmpty()) {
+        cfg.otaUrl = "https://github.com/johestephan/esp32-ha-display/releases/latest/download/crowpanel_advance_7.bin";
+    }
+    if (cfg.otaTriggerEntity.isEmpty()) {
+        cfg.otaTriggerEntity = "input_button.ha_display_ota";
+    }
     if (cfg.umNodeName.isEmpty()) {
         cfg.umNodeName = "CrowPanel-7";
     }
@@ -82,6 +97,23 @@ bool ConfigStore::load(AppConfig &cfg) {
     cfg.dndSchedule     = doc["dnd_schedule"] | false;
     cfg.dndStartHour    = doc["dnd_start_h"] | 22;
     cfg.dndEndHour      = doc["dnd_end_h"] | 7;
+    cfg.alarmHomeEnabled = doc["alarm_home"] | false;
+    cfg.alarmIdleSec    = doc["alarm_idle_sec"] | 60;
+    cfg.alarmEnabled    = doc["alarm_enabled"] | false;
+    cfg.alarmHour       = doc["alarm_hour"] | 7;
+    cfg.alarmMinute     = doc["alarm_min"] | 0;
+    cfg.alarmRepeat     = doc["alarm_repeat"] | 1;
+    cfg.alarmSnoozeMin  = doc["alarm_snooze"] | 9;
+    cfg.alarmNightBri   = doc["alarm_night_bri"] | 3;
+    cfg.alarmColor      = doc["alarm_color"] | 0;
+    cfg.alarmSensorEntity = doc["alarm_sensor"] | "";
+    cfg.voiceEnabled    = doc["voice_enabled"] | true;
+    cfg.voiceTtsEnabled = doc["voice_tts"] | true;
+    cfg.voiceMicGain    = doc["voice_gain"] | 6;
+    cfg.webUser         = doc["web_user"] | "admin";
+    cfg.webPass         = doc["web_pass"] | "admin";
+    cfg.otaUrl          = doc["ota_url"] | "https://github.com/johestephan/esp32-ha-display/releases/latest/download/crowpanel_advance_7.bin";
+    cfg.otaTriggerEntity = doc["ota_trigger_entity"] | "input_button.ha_display_ota";
     cfg.umEnabled       = doc["um_enabled"] | true;
     cfg.umNodeName      = doc["um_node_name"] | "CrowPanel-7";
     cfg.umChannel       = doc["um_channel"] | 1;
@@ -133,6 +165,23 @@ bool ConfigStore::save(const AppConfig &cfg) {
     doc["dnd_schedule"]     = cfg.dndSchedule;
     doc["dnd_start_h"]      = cfg.dndStartHour;
     doc["dnd_end_h"]        = cfg.dndEndHour;
+    doc["alarm_home"]       = cfg.alarmHomeEnabled;
+    doc["alarm_idle_sec"]   = cfg.alarmIdleSec;
+    doc["alarm_enabled"]    = cfg.alarmEnabled;
+    doc["alarm_hour"]       = cfg.alarmHour;
+    doc["alarm_min"]        = cfg.alarmMinute;
+    doc["alarm_repeat"]     = cfg.alarmRepeat;
+    doc["alarm_snooze"]     = cfg.alarmSnoozeMin;
+    doc["alarm_night_bri"]  = cfg.alarmNightBri;
+    doc["alarm_color"]      = cfg.alarmColor;
+    doc["alarm_sensor"]     = cfg.alarmSensorEntity;
+    doc["voice_enabled"]    = cfg.voiceEnabled;
+    doc["voice_tts"]        = cfg.voiceTtsEnabled;
+    doc["voice_gain"]       = cfg.voiceMicGain;
+    doc["web_user"]         = cfg.webUser;
+    doc["web_pass"]         = cfg.webPass;
+    doc["ota_url"]          = cfg.otaUrl;
+    doc["ota_trigger_entity"] = cfg.otaTriggerEntity;
     doc["um_enabled"]       = cfg.umEnabled;
     doc["um_node_name"]     = cfg.umNodeName;
     doc["um_channel"]       = cfg.umChannel;

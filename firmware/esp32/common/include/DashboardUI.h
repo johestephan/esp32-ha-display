@@ -96,7 +96,13 @@ enum class ScreenView : uint8_t {
     KEYBOARD,
     EMERGENCY_112,
     ENTITY_CONTROL,
-    TILE_CONFIG
+    TILE_CONFIG,
+    VOICE_ASSIST,
+    SYNCING,
+    OTA_PROGRESS,
+    ALARM_CLOCK,
+    ALARM_SETUP,
+    ALARM_RINGING
 };
 
 enum class HitArea : uint8_t {
@@ -107,8 +113,35 @@ enum class HitArea : uint8_t {
     NAV_NEXT,
     BRIGHTNESS,
     OPEN_SETTINGS,
+    OPEN_CLOCK,
+    VOICE_MIC,
     SETTINGS_BACK,
     SETUP_TAP,
+
+    // Voice Assistant Overlay
+    VOICE_DONE_OR_RETRY,
+    VOICE_CANCEL,
+    OTA_DISMISS,
+
+    // True Dark Bedroom Alarm Clock, Setup & Ringing
+    ALM_OPEN_DASH,
+    ALM_OPEN_SETUP,
+    ALM_TOGGLE_ARM,
+    ALM_CYCLE_DIM,
+    ALM_SET_BACK,
+    ALM_SET_TOGGLE,
+    ALM_SET_HOME_TOGGLE,
+    ALM_SET_HOUR_DEC,
+    ALM_SET_HOUR_INC,
+    ALM_SET_MIN_DEC,
+    ALM_SET_MIN_INC,
+    ALM_SET_REPEAT,
+    ALM_SET_COLOR,
+    ALM_SET_BRI_DEC,
+    ALM_SET_BRI_INC,
+    ALM_SET_TEST_RING,
+    ALM_RING_SNOOZE,
+    ALM_RING_STOP,
 
     // Settings Menu (4 subsettings)
     MENU_WIFI,
@@ -131,6 +164,10 @@ enum class HitArea : uint8_t {
     DEV_DND_START_INC,
     DEV_DND_END_DEC,
     DEV_DND_END_INC,
+    DEV_VOICE_TOGGLE,
+    DEV_VOICE_TTS,
+    DEV_VOICE_GAIN,
+    DEV_VOICE_TEST,
 
     // Set Wi-Fi
     WIFI_EDIT_SSID,
@@ -236,6 +273,40 @@ struct SettingsViewData {
     bool dndActiveNow = false;
     uint8_t dndStartHour = 22;
     uint8_t dndEndHour = 7;
+
+    // Voice ("Okay Nabu") settings
+    bool voiceEnabled = true;
+    bool voiceTtsEnabled = true;
+    uint8_t voiceMicGain = 6;
+    bool voiceModelReady = false;
+    bool voiceMicSignalOk = true;
+};
+
+struct AlarmClockViewData {
+    String timeStr = "--:--";
+    String dateStr;
+    String sensorText;
+    bool alarmHomeEnabled = false;
+    bool alarmEnabled = false;
+    bool snoozeActive = false;
+    uint8_t alarmHour = 7;
+    uint8_t alarmMinute = 0;
+    uint8_t snoozeHour = 7;
+    uint8_t snoozeMinute = 9;
+    uint8_t repeatMode = 1; // 0=Once, 1=Daily, 2=Weekdays
+    uint8_t snoozeMin = 9;
+    uint8_t nightBri = 3;
+    uint8_t colorMode = 0;  // 0=Deep Red, 1=Dim Amber, 2=Dim Emerald, 3=Dim Gray
+    bool wifiConnected = false;
+    bool dndActive = false;
+};
+struct VoiceOverlayData {
+    uint8_t stateCode = 0; // 1=LISTENING, 2=PROCESSING, 3=SPEAKING, 4=DONE, 5=ERROR
+    uint8_t micLevelPct = 0;
+    bool micSignalOk = true;
+    String statusLine;
+    String transcript;
+    String responseText;
 };
 
 class DashboardUI {
@@ -256,10 +327,12 @@ public:
     static constexpr int16_t TILE_Y[TILE_ROWS] = {76, 262};
 
     // Header buttons (Dashboard / Setup)
-    static constexpr int16_t SET_X  = 472;
-    static constexpr int16_t SET_W  = 46;
+    static constexpr int16_t MIC_X  = 422;
+    static constexpr int16_t MIC_W  = 44;
+    static constexpr int16_t SET_X  = 474;
+    static constexpr int16_t SET_W  = 44;
     static constexpr int16_t BRI_X  = 526;
-    static constexpr int16_t BRI_W  = 46;
+    static constexpr int16_t BRI_W  = 44;
     static constexpr int16_t PREV_X = 586;
     static constexpr int16_t PREV_W = 66;
     static constexpr int16_t NEXT_X = 720;
@@ -288,7 +361,8 @@ public:
 
     void setHeader(uint8_t haStatus, const char *title, const char *pageStr,
                    const char *clockStr, uint8_t brightnessPct,
-                   bool wifiConnected = false, int32_t wifiRssi = -100, bool dndActive = false);
+                   bool wifiConnected = false, int32_t wifiRssi = -100, bool dndActive = false,
+                   uint8_t voiceHeaderState = 1);
     void setToast(const char *msg, uint16_t color, const char *rightHint = nullptr);
     void clearTiles();
     void setTile(uint8_t slot, const TileView &tv);
@@ -319,6 +393,19 @@ public:
     // On-screen Tile Configurator
     void drawTileConfig(const TileConfigViewData &data);
 
+    // Voice Assistant ("Okay Nabu" + Home Assistant Assist) Overlay
+    void drawVoiceOverlay(const VoiceOverlayData &data);
+    void redrawVoiceLevelOnly(uint8_t levelPct, uint16_t barColor);
+
+    // Non-blocking Home Assistant Syncing & OTA Firmware Update progress overlays
+    void drawSyncingScreen(size_t scanned, size_t kept, const char *subtitle = nullptr);
+    void drawOtaProgress(uint8_t pct, const char *status, bool isError = false);
+
+    // True Dark Bedroom Alarm Clock, On-Screen Setup & Ringing views
+    void drawAlarmClock(const AlarmClockViewData &data);
+    void drawAlarmSetup(const AlarmClockViewData &data);
+    void drawAlarmRinging(const AlarmClockViewData &data);
+
     // On-screen touch keyboard
     void openKeyboard(const char *prompt, const String &initialValue, bool maskValue);
     void drawKeyboard();
@@ -345,6 +432,7 @@ private:
     bool _wifiConnected = false;
     int32_t _wifiRssi = -100;
     bool _dndActive = false;
+    uint8_t _voiceHdrState = 1; // 0=off, 1=armed("Okay Nabu"), 2=listening, 3=warn(no mic/DnD)
     char _pageTitle[28] = "Home Assistant";
     char _pageStr[12]   = "1/1";
     char _clockStr[10]  = "--:--";
@@ -376,6 +464,7 @@ private:
     void drawWifiIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, uint16_t fg, uint16_t bg);
     void drawMiniWifiIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, bool connected, int32_t rssi);
     void drawMoonIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, int16_t r, uint16_t fg, uint16_t bg);
+    void drawMicIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, uint16_t fg, bool muted = false);
     void drawMeshIcon(LovyanGFX &canvas, int16_t cx, int16_t cy, uint16_t fg);
     void drawSliderBar(int16_t x, int16_t y, int16_t w, int16_t h, float frac,
                        uint16_t fillCol, const char *leftLbl, const char *rightVal);

@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 #include <Wire.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
@@ -58,8 +60,9 @@ public:
             cfg.pin_hsync   = GPIO_NUM_40;
             cfg.pin_pclk    = GPIO_NUM_39;
 
-            // 14 MHz gives rock-solid refresh alongside Wi-Fi + WebSocket traffic
-            cfg.freq_write = 14000000;
+            // 12 MHz (exact 240 MHz / 20 integer divider) eliminates fractional PCLK jitter
+            // and leaves generous OPI PSRAM bandwidth for Wi-Fi, WebSockets, and Voice AI
+            cfg.freq_write = 12000000;
 
             cfg.hsync_polarity    = 0;
             cfg.hsync_front_porch = 8;
@@ -85,16 +88,36 @@ struct TouchPoint {
     int16_t y = 0;
 };
 
+enum class ChimeType : uint8_t {
+    WAKE = 0,
+    DONE,
+    ERROR_TONE,
+    EMERGENCY_112,
+    ALARM_RING
+};
+
 class DisplayHardware {
 public:
-    static constexpr int16_t DISPLAY_WIDTH  = 800;
-    static constexpr int16_t DISPLAY_HEIGHT = 480;
-    static constexpr uint8_t I2C_SDA_PIN    = 15;
-    static constexpr uint8_t I2C_SCL_PIN    = 16;
-    static constexpr uint8_t GT911_INT_PIN  = 1;
-    static constexpr uint8_t COMCU_ADDR     = 0x30; // STC8H1K28 backlight/audio MCU
-    static constexpr uint8_t GT911_ADDR_PRI = 0x5D;
-    static constexpr uint8_t GT911_ADDR_ALT = 0x14;
+    static constexpr int16_t DISPLAY_WIDTH   = 800;
+    static constexpr int16_t DISPLAY_HEIGHT  = 480;
+    static constexpr bool    HAS_AUDIO       = true;
+
+    // I2C bus (GT911 capacitive touch + STC8H1K28 backlight/audio co-MCU)
+    static constexpr uint8_t I2C_SDA_PIN     = 15;
+    static constexpr uint8_t I2C_SCL_PIN     = 16;
+    static constexpr uint8_t GT911_INT_PIN   = 1;
+    static constexpr uint8_t COMCU_ADDR      = 0x30;
+    static constexpr uint8_t GT911_ADDR_PRI  = 0x5D;
+    static constexpr uint8_t GT911_ADDR_ALT  = 0x14;
+    static constexpr uint8_t COMCU_SPK_UNMUTE = 248;
+    static constexpr uint8_t COMCU_SPK_MUTE   = 249;
+
+    // CrowPanel Advance 7.0" V1.3-V1.5 Audio pins (requires rear switch S1=0, S0=0 = MIC & SPK)
+    static constexpr int8_t  MIC_PDM_CLK_PIN  = 19;
+    static constexpr int8_t  MIC_PDM_DATA_PIN = 20;
+    static constexpr int8_t  SPK_I2S_BCLK_PIN = 5;
+    static constexpr int8_t  SPK_I2S_LRCK_PIN = 6;
+    static constexpr int8_t  SPK_I2S_DOUT_PIN = 4;
 
     LGFX_Display gfx;
 
@@ -106,7 +129,22 @@ public:
 
     TouchPoint readTouch();
 
+    // Thread-safe Audio API (PDM Microphone RX + Stereo Right-Channel Speaker TX)
+    bool startMic(uint32_t sampleRate = 16000);
+    void stopMic();
+    bool isMicRunning() const { return _micRunning; }
+    size_t readMicSamples(int16_t *dst, size_t maxSamples, uint32_t timeoutMs = 40);
+
+    bool playMonoPcm16(const int16_t *samples, size_t sampleCount, uint32_t sampleRate, float gain = 1.0f);
+    void playChime(ChimeType type);
+    void setSpeakerAmp(bool enabled);
+
 private:
+    SemaphoreHandle_t _i2cMutex = nullptr;
+    SemaphoreHandle_t _audioMutex = nullptr;
+    volatile bool _micRunning = false;
+    uint32_t _micSampleRate = 16000;
+
     bool _coMcuOk = false;
     uint8_t _gt911Addr = 0;
     uint8_t _brightnessPct = 85;
@@ -119,4 +157,6 @@ private:
     bool sendCoMcuCmd(uint8_t cmd);
     bool gt911ReadReg(uint16_t reg, uint8_t *buf, size_t len);
     bool gt911WriteReg(uint16_t reg, uint8_t val);
+    bool startMicLocked(uint32_t sampleRate);
+    void stopMicLocked();
 };

@@ -4,12 +4,44 @@
 #include <cstring>
 #include <cmath>
 
+#ifndef DISPLAY_BOARD_NAME
+#define DISPLAY_BOARD_NAME "ESP32-HA-Display"
+#endif
+
 UniversalMeshNode *UniversalMeshNode::_self = nullptr;
 
 void UniversalMeshNode::staticV2Callback(const MeshPacketV2 *pkt, const uint8_t *payload, size_t len,
                                          bool isEmergency112, const uint8_t *senderMac) {
     if (_self) {
         _self->handleV2Message(pkt, payload, len, isEmergency112, senderMac);
+    }
+}
+
+void UniversalMeshNode::staticOtaCallback(const UMOtaCmdPayload *cmd, const uint8_t originWijkMac[6]) {
+    if (_self) {
+        _self->handleOtaRequest(cmd, originWijkMac);
+    }
+}
+
+bool UniversalMeshNode::reportOtaStatus(uint8_t state, uint32_t counter, const char *detail) {
+    if (!_enabled || !_initialized) return false;
+    return _mesh.sendOtaStatus(state, counter, detail);
+}
+
+void UniversalMeshNode::handleOtaRequest(const UMOtaCmdPayload *cmd, const uint8_t originWijkMac[6]) {
+    (void)originWijkMac;
+    if (!_enabled || !cmd) return;
+    Serial.printf("[um] Authenticated Wijk-Channel OTA cmd op=%u ctr=%lu target=%s url=%s\n",
+                  (unsigned)cmd->op, (unsigned long)cmd->counter, cmd->hwTarget, cmd->url);
+    if (cmd->op == UM_OTA_OP_PULL_HTTP && cmd->url[0] != '\0') {
+        _mesh.sendOtaStatus(UM_OTA_STATE_ACCEPTED, cmd->counter, "queued");
+        if (_onOtaRequest) {
+            _onOtaRequest(cmd->op, cmd->counter, cmd->url);
+        }
+    } else if (cmd->op == UM_OTA_OP_WAKE_AP) {
+        _mesh.sendOtaStatus(UM_OTA_STATE_REPORT, cmd->counter, "web_ui_active");
+    } else {
+        _mesh.sendOtaStatus(UM_OTA_STATE_REJECTED, cmd->counter, "unsupported_op");
     }
 }
 
@@ -35,16 +67,24 @@ void UniversalMeshNode::configureMeshChannels() {
     strncpy(umCfg.networkKey, _networkKey.c_str(), sizeof(umCfg.networkKey) - 1);
     umCfg.networkKey[sizeof(umCfg.networkKey) - 1] = '\0';
 
-    // Always keep Slot 0 ("1") and Slot 1 ("112") active; enable Slot 2 if custom channel is set
+    // Always keep Slot 0 ("1") and Slot 1 ("112") active;
+    // enable Slot 2 (Wijk / Home Channel) when a custom channel is set
     if (chName != "1" && chName != "112") {
-        umCfg.channels[2].enabled = true;
-        strncpy(umCfg.channels[2].channelId, chName.c_str(), sizeof(umCfg.channels[2].channelId) - 1);
-        umCfg.channels[2].channelId[sizeof(umCfg.channels[2].channelId) - 1] = '\0';
-        strncpy(umCfg.channels[2].salt, _salt.c_str(), sizeof(umCfg.channels[2].salt) - 1);
-        umCfg.channels[2].salt[sizeof(umCfg.channels[2].salt) - 1] = '\0';
+        umCfg.channels[UM_WIJK_CHANNEL_SLOT].enabled = true;
+        strncpy(umCfg.channels[UM_WIJK_CHANNEL_SLOT].channelId, chName.c_str(),
+                sizeof(umCfg.channels[UM_WIJK_CHANNEL_SLOT].channelId) - 1);
+        umCfg.channels[UM_WIJK_CHANNEL_SLOT].channelId[sizeof(umCfg.channels[UM_WIJK_CHANNEL_SLOT].channelId) - 1] = '\0';
+        strncpy(umCfg.channels[UM_WIJK_CHANNEL_SLOT].salt, _salt.c_str(),
+                sizeof(umCfg.channels[UM_WIJK_CHANNEL_SLOT].salt) - 1);
+        umCfg.channels[UM_WIJK_CHANNEL_SLOT].salt[sizeof(umCfg.channels[UM_WIJK_CHANNEL_SLOT].salt) - 1] = '\0';
+        strncpy(umCfg.channels[UM_WIJK_CHANNEL_SLOT].key, _networkKey.c_str(),
+                sizeof(umCfg.channels[UM_WIJK_CHANNEL_SLOT].key) - 1);
+        umCfg.channels[UM_WIJK_CHANNEL_SLOT].key[sizeof(umCfg.channels[UM_WIJK_CHANNEL_SLOT].key) - 1] = '\0';
     }
+    umCfg.mqttChannelSlot = UM_WIJK_CHANNEL_SLOT;
 
     _mesh.configureFromConfig(umCfg);
+    _mesh.setHardwareTarget(DISPLAY_BOARD_NAME, FW_VERSION);
 
     // Also set V1 legacy network key if provided for backward compatibility
     if (!_networkKey.isEmpty()) {
@@ -63,9 +103,11 @@ void UniversalMeshNode::startMesh(uint8_t ch) {
     if (ok) {
         _initialized = true;
         _mesh.onReceiveV2(staticV2Callback);
+        _mesh.onOtaRequest(staticOtaCallback);
         char macStr[18];
         umMacToString(_mesh.localMac(), macStr);
-        Serial.printf("[um] Sensor Node started: name='%s' mac=%s rf_ch=%u mesh_ch='%s' hash=0x%04X enc=%s\n",
+        Serial.printf("[um] UniversalMesh v%s Sensor Node started: board='%s' fw=%s name='%s' mac=%s rf_ch=%u mesh_ch='%s' hash=0x%04X enc=%s\n",
+                      UM_VERSION, DISPLAY_BOARD_NAME, FW_VERSION,
                       _nodeName.c_str(), macStr, (unsigned)_channel,
                       _mesh.activeChannel().channelName,
                       (unsigned)_mesh.activeChannel().channelHash,
@@ -152,14 +194,23 @@ bool UniversalMeshNode::sendTelemetryNow(uint8_t brightnessPct, bool haConnected
     String json;
     serializeJson(doc, json);
 
-    bool ok = _mesh.sendV2ToCoordinator(
-        APP_ID_TELEMETRY,
-        reinterpret_cast<const uint8_t *>(json.c_str()),
-        json.length(),
-        true,  // WTW routable if local coordinator unavailable
-        false, // not emergency 112
-        UM_PAYLOAD_SENSOR_JSON
-    );
+    // Prefer dedicated Wijk / Home Channel (Slot 2) with sendHome() when active (supports 868 MHz roaming)
+    bool ok = false;
+    if (_mesh.channelAt(UM_WIJK_CHANNEL_SLOT).valid &&
+        _mesh.activeChannel().channelHash == _mesh.channelAt(UM_WIJK_CHANNEL_SLOT).channelHash) {
+        ok = _mesh.sendHome(UM_PAYLOAD_SENSOR_JSON, APP_ID_TELEMETRY,
+                            reinterpret_cast<const uint8_t *>(json.c_str()),
+                            json.length(), 4);
+    } else {
+        ok = _mesh.sendV2ToCoordinator(
+            APP_ID_TELEMETRY,
+            reinterpret_cast<const uint8_t *>(json.c_str()),
+            json.length(),
+            true,  // WTW routable if local coordinator unavailable
+            false, // not emergency 112
+            UM_PAYLOAD_SENSOR_JSON
+        );
+    }
 
     _sensorTxCount++;
     _lastTxOk = ok;
@@ -267,5 +318,6 @@ MeshStatusSnapshot UniversalMeshNode::getStatus() const {
     s.lastTxOk = _lastTxOk;
     s.lastTxAgeSec = _hasSentOnce ? (int32_t)((millis() - _lastTelemetryMs) / 1000UL) : -1;
     strncpy(s.lastRxMsg, _lastRxMsg, sizeof(s.lastRxMsg) - 1);
+    strncpy(s.umVersion, UM_VERSION, sizeof(s.umVersion) - 1);
     return s;
 }

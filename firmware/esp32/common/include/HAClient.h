@@ -4,16 +4,18 @@
 #include <WebSocketsClient.h>
 #include <functional>
 #include <map>
+#include <set>
 #include <vector>
 #include "AppConfig.h"
 #include "DashboardUI.h"
+#include "PsramSupport.h"
 
 struct HAEntityState {
-    String entityId;
-    String state;
-    String friendlyName;
-    String unit;
-    String deviceClass;
+    PsStr entityId;
+    PsStr state;
+    PsStr friendlyName;
+    PsStr unit;
+    PsStr deviceClass;
 
     // Light attributes
     bool hasBrightness = false;
@@ -33,11 +35,11 @@ struct HAEntityState {
     float tempStep = 0.5f;
     bool hasHumidity = false;
     float currentHumidity = 0.0f;
-    String fanMode;
-    std::vector<String> fanModes;
-    String swingMode;
-    std::vector<String> swingModes;
-    std::vector<String> hvacModes;
+    PsStr fanMode;
+    PsStrVector fanModes;
+    PsStr swingMode;
+    PsStrVector swingModes;
+    PsStrVector hvacModes;
 
     // Cover (MotionBlinds / Shades) attributes
     bool hasCurrentPos = false;
@@ -56,24 +58,71 @@ struct HAEntityState {
     float stepVal = 1.0f;
 };
 
+using PsEntityMap = std::map<
+    PsStr,
+    HAEntityState,
+    PsStrLess,
+    PsramStlAllocator<std::pair<const PsStr, HAEntityState>>
+>;
+
+enum class AssistEventType : uint8_t {
+    RUN_START = 0,
+    VAD_START,
+    VAD_END,
+    STT_END,
+    INTENT_END,
+    TTS_END,
+    RUN_END,
+    ERROR
+};
+
+struct AssistPipelineInfo {
+    bool queried = false;
+    bool hasStt = false;
+    bool hasTts = false;
+    String pipelineId;
+    String pipelineName;
+    String sttEngine;
+    String ttsEngine;
+    String summary = "Checking HA Assist...";
+};
+
 class HAClient {
 public:
     using StatusCallback = std::function<void(bool connected, const char *statusMsg)>;
     using StatesLoadedCallback = std::function<void()>;
     using EntityChangedCallback = std::function<void(const String &entityId)>;
+    using AssistEventCallback = std::function<void(AssistEventType type, const String &text, const String &extra)>;
+    using SyncProgressCallback = std::function<void(bool active, size_t scanned, size_t kept)>;
+    using OtaTriggerCallback = std::function<void(const String &overrideUrl)>;
 
     void setCallbacks(StatusCallback onStatus,
                       StatesLoadedCallback onStatesLoaded,
                       EntityChangedCallback onEntityChanged);
+    void setAssistCallback(AssistEventCallback onAssist) { _onAssist = onAssist; }
+    void setSyncProgressCallback(SyncProgressCallback onSync) { _onSyncProgress = onSync; }
+    void setOtaTriggerCallback(OtaTriggerCallback onOta) { _onOtaTrigger = onOta; }
 
+    void setWatchedEntities(const std::vector<PageConfig> &pages, const String &otaTriggerEntity);
     void connect(const String &haUrl, const String &haToken);
     void disconnect();
     void loop();
+    void forceRefreshStates();
 
     bool isConnected() const { return _authenticated; }
+    bool isSyncing() const { return _syncing; }
     const String &statusMessage() const { return _statusMsg; }
-    const std::map<String, HAEntityState> &states() const { return _states; }
+    const PsEntityMap &states() const { return _states; }
     const HAEntityState *findEntity(const String &entityId) const;
+    const AssistPipelineInfo &assistInfo() const { return _assistInfo; }
+
+    // Publish device firmware sensor state to Home Assistant (sensor.ha_display_firmware)
+    bool publishFirmwareSensor(const String &installedVer, const String &latestVer,
+                               bool updateAvail, const String &ipUrl,
+                               const String &otaUrl, const String &triggerEntity);
+
+    // Fire a lightweight Home Assistant event (e.g. esp32_ha_display_alarm on alarm ring/snooze/stop)
+    bool fireAlarmEvent(const char *action, const char *timeStr);
 
     // Resolve effective card type ("toggle", "slider", "cover", "climate", "sensor")
     static String resolveCardType(const TileConfig &tc);
@@ -96,17 +145,47 @@ public:
     bool setMediaVolume(const String &entityId, float volume01);
     bool setNumberValue(const String &entityId, float val);
 
+    // Home Assistant Assist Voice Pipeline (assist_pipeline/run over WebSocket)
+    bool startAssistPipeline(uint32_t sampleRate = 16000, bool wantTts = true, const char *wakePhrase = "okay nabu");
+    bool hasAssistBinaryHandler() const { return _assistActive && _assistHandlerId > 0; }
+    bool isAssistActive() const { return _assistActive; }
+    bool sendAssistAudio(const int16_t *pcm, size_t sampleCount);
+    bool finishAssistAudio();
+    void cancelAssistPipeline();
+    bool downloadTtsAudio(const String &urlOrPath, uint8_t **outBuf, size_t *outLen, String &outMime);
+
 private:
     WebSocketsClient _ws;
     bool _active = false;
     bool _authenticated = false;
+    bool _syncing = false;
     bool _pendingStatesFetch = false;
+    bool _forceNextStatesFetch = true;
+    unsigned long _lastStatesSyncMs = 0;
     String _haUrl;
     String _haToken;
     String _statusMsg = "Not configured";
     uint32_t _msgId = 10;
 
-    std::map<String, HAEntityState> _states;
+    // Targeted subscribe_entities subscription (avoids >15KB unrelated events!)
+    std::set<String> _watchedEntities;
+    String _otaTriggerEntity = "input_button.ha_display_ota";
+    String _lastOtaTriggerState;
+    uint32_t _entitiesSubId = 0;
+    uint32_t _otaEventSubId = 0;
+    uint32_t _pipelineListReqId = 0;
+    AssistPipelineInfo _assistInfo;
+
+    // Active Assist Pipeline state
+    bool _assistActive = false;
+    uint32_t _assistReqId = 0;
+    int _assistHandlerId = -1;
+    bool _assistAudioEnded = false;
+    String _conversationId;
+    uint8_t *_assistTxBuf = nullptr;
+    size_t _assistTxCap = 0;
+
+    PsEntityMap _states;
 
     char *_fragBuf = nullptr;
     size_t _fragLen = 0;
@@ -115,9 +194,21 @@ private:
     StatusCallback _onStatus;
     StatesLoadedCallback _onStatesLoaded;
     EntityChangedCallback _onEntityChanged;
+    AssistEventCallback _onAssist;
+    SyncProgressCallback _onSyncProgress;
+    OtaTriggerCallback _onOtaTrigger;
 
+    bool shouldKeepEntity(const char *entityId, const char *deviceClass) const;
+    static bool isUsefulSensorClass(const char *deviceClass);
+    String resolveHaHttpUrl(const String &urlOrPath) const;
+    void subscribeWatchedEntities();
+    void queryAssistPipelines();
     void handleWsEvent(WStype_t type, uint8_t *payload, size_t length);
     void handleMessage(const char *jsonText, size_t length);
+    void handleAssistMessage(const char *jsonText, size_t length);
+    void handlePipelineListMessage(const char *jsonText, size_t length);
+    void handleSubscribedEntitiesEvent(const char *jsonText, size_t length);
+    void applyCompressedAttrs(JsonObjectConst attrs, HAEntityState &st) const;
     bool fetchStatesHttp();
     void addEntityFilter(JsonObject obj) const;
     void parseEntityObject(JsonObjectConst obj, HAEntityState &st) const;

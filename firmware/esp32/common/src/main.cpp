@@ -11,6 +11,8 @@
 #include "HAClient.h"
 #include "UniversalMeshNode.h"
 #include "WebConfigServer.h"
+#include "VoiceAssistant.h"
+#include "OtaManager.h"
 
 #ifndef DISPLAY_BOARD_NAME
 #define DISPLAY_BOARD_NAME "ESP32-HA-Display"
@@ -26,6 +28,9 @@ static AppConfig cfg;
 static HAClient ha;
 static UniversalMeshNode meshNode;
 static WebConfigServer web;
+static VoiceAssistant voice;
+static OtaManager otaMgr;
+static bool otaInitialized = false;
 
 static int currentPage = 0;
 static bool apActive = false;
@@ -38,6 +43,15 @@ static unsigned long lastSettingsRefreshMs = 0;
 static unsigned long lastActivityMs = 0;
 static bool screenDimmed = false;
 static char lastClockStr[10] = "--:--";
+
+// True Dark Bedroom Alarm Clock runtime state
+static bool alarmRinging = false;
+static bool alarmSnoozeActive = false;
+static uint8_t alarmSnoozeHour = 7;
+static uint8_t alarmSnoozeMin = 9;
+static int lastAlarmTriggerKey = -1;
+static unsigned long lastAlarmChimeMs = 0;
+static unsigned long alarmRingStartMs = 0;
 
 static std::vector<WifiScanItem> wifiScanList;
 
@@ -57,6 +71,7 @@ enum class KbTarget : uint8_t {
 static KbTarget kbTarget = KbTarget::NONE;
 static ScreenView kbReturnView = ScreenView::SETTINGS_MENU;
 static ScreenView emergencyReturnView = ScreenView::DASHBOARD;
+static ScreenView voiceReturnView = ScreenView::DASHBOARD;
 static String kbPickedSsid;
 
 static EntityControlData ctrlData;
@@ -96,6 +111,16 @@ static String getClockString() {
         return String(buf);
     }
     return "--:--";
+}
+
+static String getDateString() {
+    struct tm tmNow;
+    if (getLocalTime(&tmNow, 5)) {
+        char buf[28];
+        strftime(buf, sizeof(buf), "%a, %d %b", &tmNow);
+        return String(buf);
+    }
+    return "";
 }
 
 static uint8_t getHaStatusCode() {
@@ -153,7 +178,24 @@ static SettingsViewData buildSettingsData() {
     d.dndActiveNow   = isDndActiveNow();
     d.dndStartHour   = cfg.dndStartHour;
     d.dndEndHour     = cfg.dndEndHour;
+
+    VoiceUiSnapshot vs = voice.getSnapshot();
+    d.voiceEnabled     = cfg.voiceEnabled;
+    d.voiceTtsEnabled  = cfg.voiceTtsEnabled;
+    d.voiceMicGain     = cfg.voiceMicGain;
+    d.voiceModelReady  = vs.modelReady;
+    d.voiceMicSignalOk = vs.micSignalOk;
     return d;
+}
+
+static uint8_t getVoiceHeaderCode() {
+    VoiceUiSnapshot vs = voice.getSnapshot();
+    if (vs.state == VoiceState::LISTENING_COMMAND || vs.state == VoiceState::PROCESSING || vs.state == VoiceState::SPEAKING) {
+        return 2;
+    }
+    if (!cfg.voiceEnabled) return 0;
+    if (isDndActiveNow() || !vs.micSignalOk || !vs.modelReady) return 3;
+    return 1;
 }
 
 static void refreshHeader() {
@@ -168,7 +210,7 @@ static void refreshHeader() {
     strncpy(lastClockStr, clk.c_str(), sizeof(lastClockStr) - 1);
     bool wifiOk = (WiFi.status() == WL_CONNECTED);
     ui.setHeader(getHaStatusCode(), title.c_str(), pStr, clk.c_str(), hw.getBrightness(),
-                 wifiOk, wifiOk ? WiFi.RSSI() : -100, isDndActiveNow());
+                 wifiOk, wifiOk ? WiFi.RSSI() : -100, isDndActiveNow(), getVoiceHeaderCode());
 }
 
 static void redrawCurrentSettingsView() {
@@ -195,10 +237,16 @@ static void redrawCurrentSettingsView() {
 }
 
 static void showEmergency112Alert(const char *fromMac, const char *text) {
+    if (voice.isOverlayActive()) {
+        voice.cancelSession();
+    }
     if (ui.currentView() != ScreenView::EMERGENCY_112) {
         emergencyReturnView = ui.currentView();
         if (emergencyReturnView == ScreenView::KEYBOARD) {
             emergencyReturnView = kbReturnView;
+        }
+        if (emergencyReturnView == ScreenView::VOICE_ASSIST) {
+            emergencyReturnView = voiceReturnView;
         }
     }
     // Always wake display to 100% brightness for 112 emergencies!
@@ -207,11 +255,111 @@ static void showEmergency112Alert(const char *fromMac, const char *text) {
     hw.setBrightness(100);
     String clk = getClockString();
     ui.drawEmergency112(fromMac, text, clk.c_str());
+    hw.playChime(ChimeType::EMERGENCY_112);
 }
 
-static void refreshFullScreen(bool forceDashboard = false) {
-    if (ui.currentView() == ScreenView::EMERGENCY_112) {
-        return; // Never overwrite an active unacknowledged 112 emergency alert
+static void refreshFullScreen(bool forceDashboard = false);
+
+static AlarmClockViewData buildAlarmClockData() {
+    AlarmClockViewData d;
+    d.timeStr          = getClockString();
+    d.dateStr          = getDateString();
+    d.alarmHomeEnabled = cfg.alarmHomeEnabled;
+    d.alarmEnabled     = cfg.alarmEnabled;
+    d.snoozeActive     = alarmSnoozeActive;
+    d.alarmHour        = cfg.alarmHour;
+    d.alarmMinute      = cfg.alarmMinute;
+    d.snoozeHour       = alarmSnoozeHour;
+    d.snoozeMinute     = alarmSnoozeMin;
+    d.repeatMode       = cfg.alarmRepeat;
+    d.snoozeMin        = cfg.alarmSnoozeMin;
+    d.nightBri         = cfg.alarmNightBri;
+    d.colorMode        = cfg.alarmColor;
+    d.wifiConnected    = (WiFi.status() == WL_CONNECTED);
+    d.dndActive        = isDndActiveNow();
+    if (!cfg.alarmSensorEntity.isEmpty()) {
+        const HAEntityState *st = ha.findEntity(cfg.alarmSensorEntity);
+        if (st && st->state != "unavailable" && st->state != "unknown") {
+            d.sensorText = String(st->state.c_str()) + String(st->unit.c_str());
+        }
+    }
+    return d;
+}
+
+static void openAlarmClockScreen() {
+    screenDimmed = false;
+    hw.setBrightness(cfg.alarmNightBri);
+    ui.drawAlarmClock(buildAlarmClockData());
+}
+
+static void startAlarmRinging() {
+    if (voice.isOverlayActive()) voice.cancelSession();
+    alarmRinging = true;
+    alarmSnoozeActive = false;
+    alarmRingStartMs = millis();
+    lastAlarmChimeMs = 0;
+    screenDimmed = false;
+    lastActivityMs = millis();
+    hw.setBrightness(75);
+    AlarmClockViewData d = buildAlarmClockData();
+    ui.drawAlarmRinging(d);
+    if (ha.isConnected()) {
+        ha.fireAlarmEvent("ringing", d.timeStr.c_str());
+    }
+}
+
+static void stopAlarmRinging(bool snooze) {
+    alarmRinging = false;
+    String clk = getClockString();
+    if (snooze) {
+        struct tm tmNow;
+        if (getLocalTime(&tmNow, 5)) {
+            int totalMin = (tmNow.tm_hour * 60 + tmNow.tm_min + cfg.alarmSnoozeMin) % 1440;
+            alarmSnoozeHour = (uint8_t)(totalMin / 60);
+            alarmSnoozeMin  = (uint8_t)(totalMin % 60);
+        } else {
+            int totalMin = (cfg.alarmHour * 60 + cfg.alarmMinute + cfg.alarmSnoozeMin) % 1440;
+            alarmSnoozeHour = (uint8_t)(totalMin / 60);
+            alarmSnoozeMin  = (uint8_t)(totalMin % 60);
+        }
+        alarmSnoozeActive = true;
+        if (ha.isConnected()) ha.fireAlarmEvent("snoozed", clk.c_str());
+        openAlarmClockScreen();
+    } else {
+        alarmSnoozeActive = false;
+        if (ha.isConnected()) ha.fireAlarmEvent("stopped", clk.c_str());
+        if (cfg.alarmHomeEnabled) {
+            openAlarmClockScreen();
+        } else {
+            hw.setBrightness(effectiveActiveBrightness());
+            ui.clearTiles();
+            refreshFullScreen(true);
+        }
+    }
+}
+
+static void syncWatchedEntities() {
+    std::vector<PageConfig> watched = cfg.pages;
+    if (!cfg.alarmSensorEntity.isEmpty()) {
+        PageConfig extra;
+        TileConfig tc;
+        tc.entityId = cfg.alarmSensorEntity;
+        extra.tiles.push_back(tc);
+        watched.push_back(extra);
+    }
+    ha.setWatchedEntities(watched, cfg.otaTriggerEntity);
+}
+
+static void refreshFullScreen(bool forceDashboard) {
+    if (ui.currentView() == ScreenView::EMERGENCY_112 ||
+        ui.currentView() == ScreenView::VOICE_ASSIST ||
+        ui.currentView() == ScreenView::OTA_PROGRESS ||
+        ui.currentView() == ScreenView::ALARM_RINGING) {
+        return; // Never overwrite active emergency, voice, OTA, or ringing alarm
+    }
+    if (!forceDashboard && (ui.currentView() == ScreenView::ALARM_CLOCK || ui.currentView() == ScreenView::ALARM_SETUP)) {
+        if (ui.currentView() == ScreenView::ALARM_CLOCK) ui.drawAlarmClock(buildAlarmClockData());
+        return;
     }
     if (!forceDashboard && ui.currentView() != ScreenView::DASHBOARD && ui.currentView() != ScreenView::SETUP) {
         redrawCurrentSettingsView();
@@ -277,8 +425,8 @@ static bool buildEntityControlData(int slot, EntityControlData &out) {
 
     const HAEntityState *st = ha.findEntity(tc.entityId);
     out.title = !tc.label.isEmpty() ? tc.label
-                : ((st && !st->friendlyName.isEmpty()) ? st->friendlyName : tail);
-    out.stateText = st ? st->state : "unknown";
+                : ((st && !st->friendlyName.isEmpty()) ? String(st->friendlyName.c_str()) : tail);
+    out.stateText = st ? st->state.c_str() : "unknown";
 
     String defIcon, defCol;
     ConfigStore::domainDefaults(out.domain, defIcon, defCol);
@@ -322,7 +470,7 @@ static bool buildEntityControlData(int slot, EntityControlData &out) {
         out.primaryVal = (st && st->hasTargetTemp) ? st->targetTemp : 21.0f;
         out.primaryVal = constrain(out.primaryVal, out.primaryMin, out.primaryMax);
         out.active = (st && st->state != "off" && st->state != "unavailable" && st->state != "unknown");
-        out.activeHvacMode = st ? st->state : "off";
+        out.activeHvacMode = st ? st->state.c_str() : "off";
 
         if (out.activeHvacMode == "cool")            out.accent = DashboardUI::COL_CYAN;
         else if (out.activeHvacMode == "heat")       out.accent = DashboardUI::COL_WARN;
@@ -334,11 +482,14 @@ static bool buildEntityControlData(int slot, EntityControlData &out) {
             out.currentTemp = st->currentTemp;
             out.hasHumidity = st->hasHumidity;
             out.currentHumidity = st->currentHumidity;
-            out.hvacModes = st->hvacModes;
-            out.fanMode = st->fanMode;
-            out.fanModes = st->fanModes;
-            out.swingMode = st->swingMode;
-            out.swingModes = st->swingModes;
+            out.hvacModes.clear();
+            for (const auto &m : st->hvacModes) out.hvacModes.push_back(String(m.c_str()));
+            out.fanMode = st->fanMode.c_str();
+            out.fanModes.clear();
+            for (const auto &m : st->fanModes) out.fanModes.push_back(String(m.c_str()));
+            out.swingMode = st->swingMode.c_str();
+            out.swingModes.clear();
+            for (const auto &m : st->swingModes) out.swingModes.push_back(String(m.c_str()));
         }
         if (out.hvacModes.empty()) {
             out.hvacModes = {"off", "cool", "heat", "auto", "dry", "fan_only"};
@@ -393,7 +544,7 @@ static bool buildEntityControlData(int slot, EntityControlData &out) {
         out.primaryMin = (st && st->hasMinMax) ? st->minVal : 0.0f;
         out.primaryMax = (st && st->hasMinMax && st->maxVal > st->minVal) ? st->maxVal : 100.0f;
         out.primaryStep = (st && st->hasMinMax && st->stepVal > 0.0f) ? st->stepVal : 1.0f;
-        out.primaryUnit = st ? st->unit : "";
+        out.primaryUnit = st ? st->unit.c_str() : "";
         out.primaryVal = st ? st->state.toFloat() : out.primaryMin;
         out.primaryVal = constrain(out.primaryVal, out.primaryMin, out.primaryMax);
         out.active = (out.primaryVal > out.primaryMin);
@@ -486,9 +637,9 @@ static void rebuildTileConfigEntities() {
             }
         }
         TileConfigEntityItem item;
-        item.entityId = st.entityId;
-        item.friendlyName = st.friendlyName.isEmpty() ? st.entityId : st.friendlyName;
-        item.state = st.state;
+        item.entityId = st.entityId.c_str();
+        item.friendlyName = st.friendlyName.isEmpty() ? String(st.entityId.c_str()) : String(st.friendlyName.c_str());
+        item.state = st.state.c_str();
         matches.push_back(std::move(item));
     }
 
@@ -530,6 +681,11 @@ static void openTileConfigurator(int slot) {
 
 static void refreshEntityOnScreen(const String &entityId) {
     if (cfg.haToken.isEmpty()) return;
+
+    if (ui.currentView() == ScreenView::ALARM_CLOCK && !cfg.alarmSensorEntity.isEmpty() && entityId == cfg.alarmSensorEntity) {
+        ui.drawAlarmClock(buildAlarmClockData());
+        return;
+    }
 
     // Live-update open Entity Control popup if not actively dragging slider
     if (ui.currentView() == ScreenView::ENTITY_CONTROL && !draggingSlider && ctrlData.entityId == entityId) {
@@ -605,14 +761,31 @@ static void onWifiConnected() {
 
     configTzTime(cfg.tzPosix.c_str(), "pool.ntp.org", "time.nist.gov");
 
+    // Start ArduinoOTA + HTTP OTA Manager once Wi-Fi is ready
+    if (!otaInitialized) {
+        otaMgr.begin(MDNS_HOST, cfg.webPass, [](uint8_t pct, const char *status, bool isError) {
+            if (voice.isOverlayActive()) voice.cancelSession();
+            screenDimmed = false;
+            lastActivityMs = millis();
+            hw.setBrightness(90);
+            ui.drawOtaProgress(pct, status, isError);
+        });
+        otaInitialized = true;
+    }
+
     // Keep UniversalMesh synced to the active Wi-Fi channel so both coexist smoothly
     meshNode.syncWifiChannel(ch);
 
     if (!cfg.haToken.isEmpty()) {
+        syncWatchedEntities();
         ha.connect(cfg.haUrl, cfg.haToken);
         haStarted = true;
     }
-    refreshFullScreen();
+    if (cfg.alarmHomeEnabled) {
+        openAlarmClockScreen();
+    } else {
+        refreshFullScreen();
+    }
 }
 
 static void performWifiScan() {
@@ -791,6 +964,134 @@ static void handleTouch(int16_t x, int16_t y) {
 
     HitResult hit = ui.hitTest(x, y);
     switch (hit.area) {
+        // --- Voice Assistant ("Okay Nabu" / Push-to-Talk) ---
+        case HitArea::VOICE_MIC:
+            ui.drawHeader(4);
+            delay(40);
+            voice.triggerPushToTalk();
+            break;
+
+        case HitArea::VOICE_DONE_OR_RETRY:
+            if (voice.state() == VoiceState::LISTENING_COMMAND) {
+                voice.finishListeningNow();
+            } else {
+                voice.cancelSession();
+                voice.triggerPushToTalk();
+            }
+            break;
+
+        case HitArea::VOICE_CANCEL:
+            voice.cancelSession();
+            break;
+
+        case HitArea::OTA_DISMISS:
+            ui.clearTiles();
+            refreshFullScreen(true);
+            break;
+
+        // --- True Dark Bedroom Alarm Clock, Setup & Ringing ---
+        case HitArea::OPEN_CLOCK:
+            openAlarmClockScreen();
+            break;
+
+        case HitArea::ALM_OPEN_DASH:
+            hw.setBrightness(effectiveActiveBrightness());
+            ui.clearTiles();
+            refreshFullScreen(true);
+            break;
+
+        case HitArea::ALM_OPEN_SETUP:
+            hw.setBrightness(max(effectiveActiveBrightness(), (uint8_t)45));
+            ui.drawAlarmSetup(buildAlarmClockData());
+            break;
+
+        case HitArea::ALM_TOGGLE_ARM:
+            if (alarmSnoozeActive) {
+                alarmSnoozeActive = false;
+            } else {
+                cfg.alarmEnabled = !cfg.alarmEnabled;
+                ConfigStore::save(cfg);
+            }
+            ui.drawAlarmClock(buildAlarmClockData());
+            break;
+
+        case HitArea::ALM_CYCLE_DIM: {
+            static const uint8_t NIGHT_STEPS[] = {1, 3, 8, 15, 25};
+            int idx = 0;
+            for (int i = 0; i < 5; i++) {
+                if (cfg.alarmNightBri <= NIGHT_STEPS[i]) { idx = i; break; }
+            }
+            cfg.alarmNightBri = NIGHT_STEPS[(idx + 1) % 5];
+            ConfigStore::save(cfg);
+            hw.setBrightness(cfg.alarmNightBri);
+            ui.drawAlarmClock(buildAlarmClockData());
+            break;
+        }
+
+        case HitArea::ALM_SET_BACK:
+            openAlarmClockScreen();
+            break;
+
+        case HitArea::ALM_SET_TOGGLE:
+            cfg.alarmEnabled = !cfg.alarmEnabled;
+            alarmSnoozeActive = false;
+            ConfigStore::save(cfg);
+            ui.drawAlarmSetup(buildAlarmClockData());
+            break;
+
+        case HitArea::ALM_SET_HOME_TOGGLE:
+            cfg.alarmHomeEnabled = !cfg.alarmHomeEnabled;
+            ConfigStore::save(cfg);
+            ui.drawAlarmSetup(buildAlarmClockData());
+            break;
+
+        case HitArea::ALM_SET_HOUR_DEC:
+        case HitArea::ALM_SET_HOUR_INC:
+            cfg.alarmHour = (uint8_t)((cfg.alarmHour + ((hit.area == HitArea::ALM_SET_HOUR_INC) ? 1 : 23)) % 24);
+            ConfigStore::save(cfg);
+            ui.drawAlarmSetup(buildAlarmClockData());
+            break;
+
+        case HitArea::ALM_SET_MIN_DEC:
+        case HitArea::ALM_SET_MIN_INC:
+            cfg.alarmMinute = (uint8_t)((cfg.alarmMinute + ((hit.area == HitArea::ALM_SET_MIN_INC) ? 5 : 55)) % 60);
+            ConfigStore::save(cfg);
+            ui.drawAlarmSetup(buildAlarmClockData());
+            break;
+
+        case HitArea::ALM_SET_REPEAT:
+            cfg.alarmRepeat = (uint8_t)((cfg.alarmRepeat + 1) % 3);
+            ConfigStore::save(cfg);
+            ui.drawAlarmSetup(buildAlarmClockData());
+            break;
+
+        case HitArea::ALM_SET_COLOR:
+            cfg.alarmColor = (uint8_t)((cfg.alarmColor + 1) % 4);
+            ConfigStore::save(cfg);
+            ui.drawAlarmSetup(buildAlarmClockData());
+            break;
+
+        case HitArea::ALM_SET_BRI_DEC:
+        case HitArea::ALM_SET_BRI_INC: {
+            int nb = (int)cfg.alarmNightBri + ((hit.area == HitArea::ALM_SET_BRI_INC) ? 2 : -2);
+            cfg.alarmNightBri = (uint8_t)constrain(nb, 1, 25);
+            ConfigStore::save(cfg);
+            ui.drawAlarmSetup(buildAlarmClockData());
+            break;
+        }
+
+        case HitArea::ALM_SET_TEST_RING:
+            startAlarmRinging();
+            break;
+
+        case HitArea::ALM_RING_SNOOZE:
+            stopAlarmRinging(true);
+            break;
+
+        case HitArea::ALM_RING_STOP:
+            stopAlarmRinging(false);
+            break;
+
         // --- Dashboard / Header controls ---
         case HitArea::OPEN_SETTINGS: {
             ui.drawHeader(3);
@@ -945,6 +1246,7 @@ static void handleTouch(int16_t x, int16_t y) {
             cfg.dndEnabled = !cfg.dndEnabled;
             ConfigStore::save(cfg);
             hw.setBrightness(effectiveActiveBrightness());
+            voice.applyConfig(cfg, isDndActiveNow());
             ui.setToast(cfg.dndEnabled ? "Do Not Disturb: ON" : "Do Not Disturb: OFF",
                         cfg.dndEnabled ? DashboardUI::COL_PURPLE : DashboardUI::COL_OK,
                         getWebUrl().c_str());
@@ -955,6 +1257,7 @@ static void handleTouch(int16_t x, int16_t y) {
             cfg.dndSchedule = !cfg.dndSchedule;
             ConfigStore::save(cfg);
             hw.setBrightness(effectiveActiveBrightness());
+            voice.applyConfig(cfg, isDndActiveNow());
             redrawCurrentSettingsView();
             break;
 
@@ -963,6 +1266,7 @@ static void handleTouch(int16_t x, int16_t y) {
             cfg.dndStartHour = (uint8_t)((cfg.dndStartHour + ((hit.area == HitArea::DEV_DND_START_INC) ? 1 : 23)) % 24);
             ConfigStore::save(cfg);
             hw.setBrightness(effectiveActiveBrightness());
+            voice.applyConfig(cfg, isDndActiveNow());
             redrawCurrentSettingsView();
             break;
 
@@ -971,7 +1275,46 @@ static void handleTouch(int16_t x, int16_t y) {
             cfg.dndEndHour = (uint8_t)((cfg.dndEndHour + ((hit.area == HitArea::DEV_DND_END_INC) ? 1 : 23)) % 24);
             ConfigStore::save(cfg);
             hw.setBrightness(effectiveActiveBrightness());
+            voice.applyConfig(cfg, isDndActiveNow());
             redrawCurrentSettingsView();
+            break;
+
+        case HitArea::DEV_VOICE_TOGGLE:
+            cfg.voiceEnabled = !cfg.voiceEnabled;
+            ConfigStore::save(cfg);
+            voice.applyConfig(cfg, isDndActiveNow());
+            ui.setToast(cfg.voiceEnabled ? "\"Okay Nabu\" Wake Word: ENABLED" : "\"Okay Nabu\" Wake Word: OFF (tap Mic to speak)",
+                        cfg.voiceEnabled ? DashboardUI::COL_OK : DashboardUI::COL_WARN,
+                        getWebUrl().c_str());
+            redrawCurrentSettingsView();
+            break;
+
+        case HitArea::DEV_VOICE_TTS:
+            cfg.voiceTtsEnabled = !cfg.voiceTtsEnabled;
+            ConfigStore::save(cfg);
+            voice.applyConfig(cfg, isDndActiveNow());
+            if (cfg.voiceTtsEnabled) hw.playChime(ChimeType::DONE);
+            ui.setToast(cfg.voiceTtsEnabled ? "Speaker TTS & Chimes: ON" : "Speaker TTS & Chimes: MUTED",
+                        cfg.voiceTtsEnabled ? DashboardUI::COL_CYAN : DashboardUI::COL_TEXT_MUTED,
+                        getWebUrl().c_str());
+            redrawCurrentSettingsView();
+            break;
+
+        case HitArea::DEV_VOICE_GAIN: {
+            static const uint8_t GAIN_STEPS[] = {2, 4, 6, 8, 12, 16};
+            int idx = 2;
+            for (int i = 0; i < 6; i++) {
+                if (cfg.voiceMicGain <= GAIN_STEPS[i]) { idx = i; break; }
+            }
+            cfg.voiceMicGain = GAIN_STEPS[(idx + 1) % 6];
+            ConfigStore::save(cfg);
+            voice.applyConfig(cfg, isDndActiveNow());
+            redrawCurrentSettingsView();
+            break;
+        }
+
+        case HitArea::DEV_VOICE_TEST:
+            voice.triggerPushToTalk();
             break;
 
         // --- Subsetting 1: Set Wi-Fi ---
@@ -1041,6 +1384,7 @@ static void handleTouch(int16_t x, int16_t y) {
                 ha.autoPopulatePages(cfg.pages);
                 currentPage = 0;
                 ConfigStore::save(cfg);
+                ha.setWatchedEntities(cfg.pages, cfg.otaTriggerEntity);
                 ui.setToast("Auto-filled 4x2 tiles from Home Assistant!", DashboardUI::COL_OK, getWebUrl().c_str());
                 refreshFullScreen(true);
             } else {
@@ -1388,6 +1732,7 @@ static void handleTouch(int16_t x, int16_t y) {
                 }
                 tiles[tcfgData.slot] = tcfgData.tile;
                 ConfigStore::save(cfg);
+                ha.setWatchedEntities(cfg.pages, cfg.otaTriggerEntity);
             }
             refreshFullScreen(true);
             ui.setToast("Tile saved!", DashboardUI::COL_OK, getWebUrl().c_str());
@@ -1424,15 +1769,28 @@ static void pollSerialCli() {
         if (c == '\n') {
             line.trim();
             if (line.equalsIgnoreCase("HELP")) {
-                Serial.println("Commands: STATUS | WIFI ssid|pass | HA url|token | MESH ON|OFF|SEND|SCAN|TEST112 msg | BRI 0..100 | REBOOT");
+                Serial.println("Commands: STATUS | VOICE [ON|OFF|SPEAK|GAIN 1..16] | OTA [url] | WIFI ssid|pass | HA url|token | MESH ON|OFF|SEND|SCAN|TEST112 msg | BRI 0..100 | REBOOT");
+            } else if (line.equalsIgnoreCase("OTA") || line.startsWith("OTA ")) {
+                String u = line.length() > 4 ? line.substring(4) : cfg.otaUrl;
+                u.trim();
+                if (u.isEmpty()) u = cfg.otaUrl;
+                Serial.printf("[cli] Scheduling OTA from: %s\n", u.c_str());
+                otaMgr.scheduleHttpOta(u);
             } else if (line.equalsIgnoreCase("STATUS")) {
                 MeshStatusSnapshot ms = meshNode.getStatus();
-                Serial.printf("WiFi: %s (IP: %s) | AP: %s | HA: %s (%u ent) | Mesh: %s (ch=%u reg=%d TX=%u RX=%u %.1fC) | Bri: %u%% | Heap: %u | PSRAM: %u\n",
+                VoiceUiSnapshot vs = voice.getSnapshot();
+                Serial.printf("WiFi: %s (IP: %s) | AP: %s | HA: %s (%u ent) | Voice: %s (model=%d mic=%d lvl=%u%% gain=%ux prob=%u) | Mesh: %s (ch=%u reg=%d TX=%u RX=%u %.1fC) | Bri: %u%% | Heap: %u | PSRAM: %u\n",
                               WiFi.status() == WL_CONNECTED ? cfg.wifiSsid.c_str() : "disconnected",
                               getWebUrl().c_str(),
                               apActive ? "ON" : "OFF",
                               ha.statusMessage().c_str(),
                               (unsigned)ha.states().size(),
+                              cfg.voiceEnabled ? "NABU-ON" : "PTT-ONLY",
+                              vs.modelReady ? 1 : 0,
+                              vs.micSignalOk ? 1 : 0,
+                              (unsigned)vs.micLevelPct,
+                              (unsigned)vs.micGain,
+                              (unsigned)vs.lastWakeProb,
                               ms.enabled ? "ON" : "OFF",
                               (unsigned)ms.channel,
                               ms.registered ? 1 : 0,
@@ -1442,6 +1800,27 @@ static void pollSerialCli() {
                               cfg.brightness,
                               (unsigned)ESP.getFreeHeap(),
                               (unsigned)ESP.getFreePsram());
+            } else if (line.equalsIgnoreCase("VOICE") || line.equalsIgnoreCase("VOICE SPEAK")) {
+                Serial.println("[cli] Triggering Home Assistant Voice Assist...");
+                voice.triggerPushToTalk();
+            } else if (line.equalsIgnoreCase("VOICE ON")) {
+                cfg.voiceEnabled = true;
+                ConfigStore::save(cfg);
+                voice.applyConfig(cfg, isDndActiveNow());
+                Serial.println("[cli] 'Okay Nabu' wake word ENABLED");
+                refreshHeader();
+            } else if (line.equalsIgnoreCase("VOICE OFF")) {
+                cfg.voiceEnabled = false;
+                ConfigStore::save(cfg);
+                voice.applyConfig(cfg, isDndActiveNow());
+                Serial.println("[cli] 'Okay Nabu' wake word DISABLED");
+                refreshHeader();
+            } else if (line.startsWith("VOICE GAIN ")) {
+                int g = constrain(line.substring(11).toInt(), 1, 16);
+                cfg.voiceMicGain = (uint8_t)g;
+                ConfigStore::save(cfg);
+                voice.applyConfig(cfg, isDndActiveNow());
+                Serial.printf("[cli] Voice mic gain set to %dx\n", g);
             } else if (line.startsWith("WIFI ")) {
                 String arg = line.substring(5);
                 int sep = arg.indexOf('|');
@@ -1537,6 +1916,13 @@ void setup() {
         snprintf(banner, sizeof(banner), "Mesh[%s]: %s", ch, text);
         ui.setToast(banner, DashboardUI::COL_PURPLE, getWebUrl().c_str());
     });
+    meshNode.setOtaRequestCallback([](uint8_t op, uint32_t counter, const char *url) {
+        (void)counter;
+        if (op == UM_OTA_OP_PULL_HTTP && url && url[0] != '\0') {
+            Serial.printf("[ota] Triggered by UniversalMesh Wijk-Channel -> %s\n", url);
+            otaMgr.scheduleHttpOta(String(url));
+        }
+    });
 
     // Home Assistant callbacks
     ha.setCallbacks(
@@ -1554,12 +1940,46 @@ void setup() {
                 ha.autoPopulatePages(cfg.pages);
                 ConfigStore::save(cfg);
             }
-            refreshFullScreen();
+            syncWatchedEntities();
+            OtaStatusSnapshot os = otaMgr.getStatus();
+            ha.publishFirmwareSensor(os.installedVersion, os.latestVersion, os.updateAvailable,
+                                     getWebUrl(), cfg.otaUrl, cfg.otaTriggerEntity);
+            if (cfg.alarmHomeEnabled) {
+                openAlarmClockScreen();
+            } else {
+                ui.clearTiles();
+                refreshFullScreen(true);
+            }
         },
         [](const String &entityId) {
             refreshEntityOnScreen(entityId);
         }
     );
+    ha.setSyncProgressCallback([](bool active, size_t scanned, size_t kept) {
+        if (ui.currentView() == ScreenView::EMERGENCY_112 ||
+            ui.currentView() == ScreenView::OTA_PROGRESS ||
+            ui.currentView() == ScreenView::ALARM_RINGING) {
+            return;
+        }
+        if (active) {
+            ui.drawSyncingScreen(scanned, kept);
+        } else if (ui.currentView() == ScreenView::SYNCING) {
+            if (cfg.alarmHomeEnabled) {
+                openAlarmClockScreen();
+            } else {
+                ui.clearTiles();
+                refreshFullScreen(true);
+            }
+        }
+    });
+    ha.setOtaTriggerCallback([](const String &overrideUrl) {
+        String u = overrideUrl;
+        u.trim();
+        if (u.isEmpty()) u = cfg.otaUrl;
+        Serial.printf("[ota] Triggered by Home Assistant -> %s\n", u.c_str());
+        otaMgr.scheduleHttpOta(u);
+    });
+    ha.setWatchedEntities(cfg.pages, cfg.otaTriggerEntity);
 
     // Web Configurator callbacks
     WebCallbacks wcb;
@@ -1570,19 +1990,24 @@ void setup() {
         screenDimmed = false;
         lastActivityMs = millis();
         hw.setBrightness(effectiveActiveBrightness());
+        voice.applyConfig(cfg, isDndActiveNow());
         configTzTime(cfg.tzPosix.c_str(), "pool.ntp.org", "time.nist.gov");
         refreshHeader();
         if (ui.currentView() == ScreenView::SETTINGS_DEVICE || ui.currentView() == ScreenView::SETTINGS_MENU) {
             redrawCurrentSettingsView();
         }
-        ui.setToast("Display settings applied", DashboardUI::COL_OK, getWebUrl().c_str());
+        ui.setToast("Display & Voice settings applied", DashboardUI::COL_OK, getWebUrl().c_str());
     };
     wcb.onConnectionSaved = []() {
         if (WiFi.status() == WL_CONNECTED) {
+            ha.setWatchedEntities(cfg.pages, cfg.otaTriggerEntity);
             ha.connect(cfg.haUrl, cfg.haToken);
             haStarted = true;
         }
         refreshFullScreen();
+    };
+    wcb.onForceResync = []() {
+        ha.forceRefreshStates();
     };
     wcb.onMeshSaved = []() {
         meshNode.applyConfig(cfg, getActiveWifiChannel());
@@ -1603,12 +2028,14 @@ void setup() {
         if (pageIndex >= 0 && pageIndex < (int)cfg.pages.size()) {
             currentPage = pageIndex;
         }
+        ha.setWatchedEntities(cfg.pages, cfg.otaTriggerEntity);
         refreshFullScreen(true);
     };
     wcb.onAutoFill = []() {
         ha.autoPopulatePages(cfg.pages);
         currentPage = 0;
         ConfigStore::save(cfg);
+        ha.setWatchedEntities(cfg.pages, cfg.otaTriggerEntity);
         refreshFullScreen(true);
     };
     wcb.onTestTap = [](int pageIndex, int slot) {
@@ -1617,6 +2044,45 @@ void setup() {
         }
         handleTileTap(currentPage, slot);
     };
+    wcb.onVoiceTest = []() {
+        voice.triggerPushToTalk();
+    };
+    wcb.onAlarmSaved = []() {
+        alarmSnoozeActive = false;
+        syncWatchedEntities();
+        if (ui.currentView() == ScreenView::ALARM_CLOCK || cfg.alarmHomeEnabled) {
+            openAlarmClockScreen();
+        }
+    };
+    wcb.onAlarmOpenClock = []() {
+        openAlarmClockScreen();
+    };
+    wcb.onAlarmTestRing = []() {
+        startAlarmRinging();
+    };
+    wcb.onOtaSettingsSaved = []() {
+        syncWatchedEntities();
+        if (ha.isConnected()) {
+            OtaStatusSnapshot os = otaMgr.getStatus();
+            ha.publishFirmwareSensor(os.installedVersion, os.latestVersion, os.updateAvailable,
+                                     getWebUrl(), cfg.otaUrl, cfg.otaTriggerEntity);
+        }
+    };
+    wcb.onPasswordChanged = []() {
+        otaMgr.setPassword(cfg.webPass);
+    };
+    wcb.onConfigRestored = []() {
+        hw.setBrightness(effectiveActiveBrightness());
+        voice.applyConfig(cfg, isDndActiveNow());
+        meshNode.applyConfig(cfg, getActiveWifiChannel());
+        otaMgr.setPassword(cfg.webPass);
+        ha.setWatchedEntities(cfg.pages, cfg.otaTriggerEntity);
+        if (WiFi.status() == WL_CONNECTED && !cfg.haToken.isEmpty()) {
+            ha.connect(cfg.haUrl, cfg.haToken);
+            haStarted = true;
+        }
+        refreshFullScreen(true);
+    };
     wcb.getNetworkStatus = []() -> String {
         if (WiFi.status() == WL_CONNECTED) {
             return cfg.wifiSsid + " (" + WiFi.localIP().toString() + ")";
@@ -1624,12 +2090,19 @@ void setup() {
         return String("AP: ") + AP_SSID + " (192.168.4.1)";
     };
     wcb.getCurrentPage = []() { return currentPage; };
+    wcb.getVoiceSummary = []() -> String {
+        VoiceUiSnapshot vs = voice.getSnapshot();
+        if (!vs.modelReady) return "Model error";
+        if (!vs.micSignalOk) return "Check rear S1/S0 switch";
+        return cfg.voiceEnabled ? ("Okay Nabu armed (gain " + String(cfg.voiceMicGain) + "x)")
+                                : "Push-to-Talk only";
+    };
 
     // 1. Start Wi-Fi / AP first (initializes lwIP & radio)
     startWifiConnection();
 
-    // 2. Start HTTP Configurator
-    web.begin(&cfg, &ha, &meshNode, wcb);
+    // 2. Start Verdant-Nocturne HTTP Configurator (Basic Auth: admin/admin default)
+    web.begin(&cfg, &ha, &meshNode, &otaMgr, wcb);
     if (apActive) {
         web.setCaptivePortal(true, WiFi.softAPIP());
     }
@@ -1637,7 +2110,75 @@ void setup() {
     // 3. Start UniversalMesh Sensor Node (enabled by default!)
     meshNode.applyConfig(cfg, getActiveWifiChannel());
 
-    refreshFullScreen(true);
+    // 4. Start "Okay Nabu" On-Device Wake Word & Home Assistant Assist Voice Engine
+    voice.setUiCallback([](const VoiceUiSnapshot &vs, bool openOverlay, bool closeOverlay) {
+        if (ui.currentView() == ScreenView::EMERGENCY_112) return;
+
+        if (closeOverlay) {
+            if (ui.currentView() == ScreenView::VOICE_ASSIST) {
+                if (voiceReturnView == ScreenView::SETTINGS_DEVICE) {
+                    ui.drawSettingsDevice(buildSettingsData());
+                } else {
+                    // Force exit from VOICE_ASSIST back to Dashboard
+                    ui.clearTiles();
+                    refreshFullScreen(true);
+                }
+            } else {
+                refreshHeader();
+            }
+            return;
+        }
+
+        // Wake screen on voice activation!
+        if (openOverlay) {
+            if (ui.currentView() != ScreenView::VOICE_ASSIST) {
+                voiceReturnView = (ui.currentView() == ScreenView::SETTINGS_DEVICE)
+                                      ? ScreenView::SETTINGS_DEVICE
+                                      : ScreenView::DASHBOARD;
+            }
+            screenDimmed = false;
+            lastActivityMs = millis();
+            hw.setBrightness(max(effectiveActiveBrightness(), (uint8_t)65));
+        }
+
+        VoiceOverlayData vd;
+        switch (vs.state) {
+            case VoiceState::LISTENING_COMMAND: vd.stateCode = 1; break;
+            case VoiceState::PROCESSING:        vd.stateCode = 2; break;
+            case VoiceState::SPEAKING:          vd.stateCode = 3; break;
+            case VoiceState::RESULT_HOLD:       vd.stateCode = 4; break;
+            case VoiceState::ERROR_HOLD:        vd.stateCode = 5; break;
+            default:                            vd.stateCode = 0; break;
+        }
+        vd.micLevelPct  = vs.micLevelPct;
+        vd.micSignalOk  = vs.micSignalOk;
+        vd.statusLine   = vs.statusLine;
+        vd.transcript   = vs.transcript;
+        vd.responseText = vs.responseText;
+
+        static uint8_t prevCode = 0;
+        static String prevStatus, prevTr, prevRep;
+        if (!openOverlay && ui.currentView() == ScreenView::VOICE_ASSIST &&
+            vd.stateCode == prevCode && vd.statusLine == prevStatus &&
+            vd.transcript == prevTr && vd.responseText == prevRep) {
+            // Fast-path VU level meter redraw only (~1 ms, zero flicker)
+            ui.redrawVoiceLevelOnly(vd.stateCode == 1 ? max((uint8_t)4, vd.micLevelPct) : 0, DashboardUI::COL_OK);
+            return;
+        }
+        prevCode   = vd.stateCode;
+        prevStatus = vd.statusLine;
+        prevTr     = vd.transcript;
+        prevRep    = vd.responseText;
+        ui.drawVoiceOverlay(vd);
+    });
+    voice.begin(&hw, &ha, cfg);
+    voice.applyConfig(cfg, isDndActiveNow());
+
+    if (cfg.alarmHomeEnabled && !cfg.wifiSsid.isEmpty()) {
+        openAlarmClockScreen();
+    } else {
+        refreshFullScreen(true);
+    }
 }
 
 void loop() {
@@ -1647,6 +2188,7 @@ void loop() {
 
     pollSerialCli();
     web.loop();
+    otaMgr.loop();
     meshNode.loop(cfg.brightness, ha.isConnected());
 
     bool wifiNow = (WiFi.status() == WL_CONNECTED);
@@ -1670,14 +2212,18 @@ void loop() {
     if (wifiNow && haStarted) {
         ha.loop();
     }
+    voice.loop();
 
     // Update NTP clock, Wi-Fi signal icon, and scheduled DnD state every 5s
     static bool prevDndState = false;
     static int prevWifiBars = -1;
+    static uint8_t prevVoiceHdr = 255;
     if (millis() - lastClockCheckMs >= 5000) {
         lastClockCheckMs = millis();
         String clk = getClockString();
         bool dndNow = isDndActiveNow();
+        voice.setDndActive(dndNow);
+        uint8_t vHdrNow = getVoiceHeaderCode();
         int barsNow = !wifiNow ? 0 : ((WiFi.RSSI() > -62) ? 3 : ((WiFi.RSSI() > -75) ? 2 : 1));
         if (dndNow != prevDndState) {
             prevDndState = dndNow;
@@ -1685,9 +2231,15 @@ void loop() {
                 hw.setBrightness(effectiveActiveBrightness());
             }
         }
-        if (clk != lastClockStr || barsNow != prevWifiBars) {
+        if (clk != lastClockStr || barsNow != prevWifiBars || vHdrNow != prevVoiceHdr) {
             prevWifiBars = barsNow;
-            refreshHeader();
+            prevVoiceHdr = vHdrNow;
+            if (ui.currentView() == ScreenView::ALARM_CLOCK) {
+                strncpy(lastClockStr, clk.c_str(), sizeof(lastClockStr) - 1);
+                ui.drawAlarmClock(buildAlarmClockData());
+            } else {
+                refreshHeader();
+            }
         }
     }
 
@@ -1697,11 +2249,74 @@ void loop() {
         redrawCurrentSettingsView();
     }
 
-    // Auto-sleep / auto-dim check (never sleeps during an active 112 Emergency Alert!)
-    if (cfg.dimTimeoutSec > 0 && !screenDimmed && ui.currentView() != ScreenView::EMERGENCY_112) {
+    // Bedroom Alarm Clock scheduler & ringing chime loop
+    static unsigned long lastAlarmCheckMs = 0;
+    if (millis() - lastAlarmCheckMs >= 1500) {
+        lastAlarmCheckMs = millis();
+        struct tm tmNow;
+        if (!alarmRinging && getLocalTime(&tmNow, 5)) {
+            int dayMinKey = tmNow.tm_yday * 1440 + tmNow.tm_hour * 60 + tmNow.tm_min;
+            if (dayMinKey != lastAlarmTriggerKey) {
+                bool shouldFire = false;
+                if (alarmSnoozeActive && tmNow.tm_hour == alarmSnoozeHour && tmNow.tm_min == alarmSnoozeMin) {
+                    shouldFire = true;
+                } else if (cfg.alarmEnabled && tmNow.tm_hour == cfg.alarmHour && tmNow.tm_min == cfg.alarmMinute) {
+                    if (cfg.alarmRepeat == 1) {
+                        shouldFire = true;
+                    } else if (cfg.alarmRepeat == 2) {
+                        shouldFire = (tmNow.tm_wday >= 1 && tmNow.tm_wday <= 5);
+                    } else {
+                        shouldFire = true;
+                        cfg.alarmEnabled = false;
+                        ConfigStore::save(cfg);
+                    }
+                }
+                if (shouldFire) {
+                    lastAlarmTriggerKey = dayMinKey;
+                    startAlarmRinging();
+                }
+            }
+        }
+    }
+    if (alarmRinging) {
+        if (millis() - alarmRingStartMs > 600000UL) {
+            stopAlarmRinging(false);
+        } else if (lastAlarmChimeMs == 0 || millis() - lastAlarmChimeMs >= 2400) {
+            lastAlarmChimeMs = millis();
+            hw.playChime(ChimeType::ALARM_RING);
+        }
+    }
+
+    // Auto-switch to True Dark Night Clock after idle delay (default 60s = 1 min)
+    if (cfg.alarmIdleSec > 0 && !screenDimmed &&
+        ui.currentView() != ScreenView::ALARM_CLOCK &&
+        ui.currentView() != ScreenView::EMERGENCY_112 &&
+        ui.currentView() != ScreenView::VOICE_ASSIST &&
+        ui.currentView() != ScreenView::OTA_PROGRESS &&
+        ui.currentView() != ScreenView::ALARM_RINGING &&
+        ui.currentView() != ScreenView::KEYBOARD &&
+        ui.currentView() != ScreenView::SYNCING) {
+        if (millis() - lastActivityMs >= (unsigned long)cfg.alarmIdleSec * 1000UL) {
+            openAlarmClockScreen();
+            lastActivityMs = millis();
+        }
+    }
+
+    // Auto-sleep / auto-dim check (if Alarm Clock Home is enabled, return gently to True Dark Clock!)
+    if (cfg.dimTimeoutSec > 0 && !screenDimmed &&
+        ui.currentView() != ScreenView::EMERGENCY_112 &&
+        ui.currentView() != ScreenView::VOICE_ASSIST &&
+        ui.currentView() != ScreenView::OTA_PROGRESS &&
+        ui.currentView() != ScreenView::ALARM_RINGING) {
         if (millis() - lastActivityMs >= (unsigned long)cfg.dimTimeoutSec * 1000UL) {
             screenDimmed = true;
-            hw.setBrightness(cfg.sleepTurnOff ? 0 : 10);
+            if (cfg.alarmHomeEnabled && ui.currentView() != ScreenView::ALARM_CLOCK) {
+                openAlarmClockScreen();
+                screenDimmed = false;
+                lastActivityMs = millis();
+            } else {
+                hw.setBrightness(cfg.sleepTurnOff ? 0 : (ui.currentView() == ScreenView::ALARM_CLOCK ? cfg.alarmNightBri : 10));
+            }
         }
     }
 

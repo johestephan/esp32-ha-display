@@ -38,12 +38,14 @@ uint16_t DashboardUI::parseHex16(const char *s, uint16_t fallback) {
 
 void DashboardUI::setHeader(uint8_t haStatus, const char *title, const char *pageStr,
                             const char *clockStr, uint8_t brightnessPct,
-                            bool wifiConnected, int32_t wifiRssi, bool dndActive) {
+                            bool wifiConnected, int32_t wifiRssi, bool dndActive,
+                            uint8_t voiceHeaderState) {
     _haStatus = haStatus;
     _brightnessPct = brightnessPct;
     _wifiConnected = wifiConnected;
     _wifiRssi = wifiRssi;
     _dndActive = dndActive;
+    _voiceHdrState = voiceHeaderState;
     if (title) {
         strncpy(_pageTitle, title, sizeof(_pageTitle) - 1);
         _pageTitle[sizeof(_pageTitle) - 1] = '\0';
@@ -153,6 +155,19 @@ void DashboardUI::drawMiniWifiIcon(LovyanGFX &c, int16_t cx, int16_t cy, bool co
 void DashboardUI::drawMoonIcon(LovyanGFX &c, int16_t cx, int16_t cy, int16_t r, uint16_t fg, uint16_t bg) {
     c.fillCircle(cx, cy, r, fg);
     c.fillCircle(cx + (r * 45) / 100, cy - (r * 25) / 100, (r * 82) / 100, bg);
+}
+
+void DashboardUI::drawMicIcon(LovyanGFX &c, int16_t cx, int16_t cy, uint16_t fg, bool muted) {
+    // Capsule body
+    c.fillRoundRect(cx - 5, cy - 12, 10, 15, 5, fg);
+    // U-cradle
+    c.drawArc(cx, cy - 2, 8, 9, 0, 180, fg);
+    // Stand & base
+    c.fillRect(cx - 1, cy + 7, 2, 5, fg);
+    c.fillRect(cx - 6, cy + 11, 12, 2, fg);
+    if (muted) {
+        c.drawWideLine(cx - 10, cy - 10, cx + 10, cy + 10, 2, COL_ERR);
+    }
 }
 
 void DashboardUI::drawMeshIcon(LovyanGFX &c, int16_t cx, int16_t cy, uint16_t fg) {
@@ -300,21 +315,31 @@ void DashboardUI::drawHeader(int8_t navHighlight) {
     uint16_t dotCol = (_haStatus == 2) ? COL_OK : ((_haStatus == 1) ? COL_WARN : COL_ERR);
     _headerSpr.fillCircle(22, BAR_H / 2, 8, dotCol);
 
-    // Page title (clipped cleanly before clock at x=278)
+    // Page title (clipped cleanly before clock at x=246)
     _headerSpr.setFont(&fonts::FreeSansBold12pt7b);
-    drawClippedText(_headerSpr, _pageTitle, 40, BAR_H / 2, 224, middle_left, COL_TEXT_MAIN);
+    drawClippedText(_headerSpr, _pageTitle, 40, BAR_H / 2, 198, middle_left, COL_TEXT_MAIN);
 
-    // Clock (center-left at x=330)
+    // Clock (center-left at x=298)
     _headerSpr.setFont(&fonts::FreeSansBold18pt7b);
     _headerSpr.setTextDatum(middle_center);
     _headerSpr.setTextColor(COL_CYAN);
-    _headerSpr.drawString(_clockStr, 330, BAR_H / 2 + 1);
+    _headerSpr.drawString(_clockStr, 298, BAR_H / 2 + 1);
 
-    // Live Wi-Fi signal indicator (x=408) + optional DnD moon indicator (x=444)
-    drawMiniWifiIcon(_headerSpr, _dndActive ? 406 : 424, BAR_H / 2 + 1, _wifiConnected, _wifiRssi);
+    // Live Wi-Fi signal indicator + optional DnD moon indicator
+    drawMiniWifiIcon(_headerSpr, _dndActive ? 368 : 384, BAR_H / 2 + 1, _wifiConnected, _wifiRssi);
     if (_dndActive) {
-        drawMoonIcon(_headerSpr, 444, BAR_H / 2, 10, COL_PURPLE, COL_BAR);
+        drawMoonIcon(_headerSpr, 400, BAR_H / 2, 9, COL_PURPLE, COL_BAR);
     }
+
+    // Microphone ("Okay Nabu" / Push-to-Talk) button
+    uint16_t micBg = (_voiceHdrState == 2) ? COL_OK : ((navHighlight == 4) ? COL_CYAN : COL_BG);
+    uint16_t micFg = (_voiceHdrState == 2) ? TFT_BLACK
+                   : ((_voiceHdrState == 1) ? COL_OK
+                   : ((_voiceHdrState == 3) ? COL_WARN : COL_TEXT_MUTED));
+    uint16_t micBorder = (_voiceHdrState == 1 || _voiceHdrState == 2) ? COL_OK : COL_BORDER_OFF;
+    _headerSpr.fillRoundRect(MIC_X, NAV_Y, MIC_W, NAV_H, 10, micBg);
+    _headerSpr.drawRoundRect(MIC_X, NAV_Y, MIC_W, NAV_H, 10, micBorder);
+    drawMicIcon(_headerSpr, MIC_X + MIC_W / 2, NAV_Y + NAV_H / 2, micFg, _voiceHdrState == 0);
 
     // Settings gear button
     uint16_t setBg = (navHighlight == 3) ? COL_CYAN : COL_BG;
@@ -987,14 +1012,14 @@ void DashboardUI::drawSettingsUM(const SettingsViewData &d) {
 }
 
 // ============================================================================
-// Subsetting 4: Device Settings (Brightness, Sleep Timeout/Action, DnD)
+// Subsetting 4: Device Settings (Brightness, Voice/Nabu, Sleep, DnD)
 // ============================================================================
 void DashboardUI::redrawDeviceBrightnessOnly(uint8_t brightnessPct) {
     if (!_gfx) return;
     char briVal[16];
     snprintf(briVal, sizeof(briVal), "%u%%", (unsigned)brightnessPct);
     float frac = constrain((float)(brightnessPct - 5) / 95.0f, 0.0f, 1.0f);
-    drawSliderBar(38, 114, 594, 54, frac, COL_WARN, "Brightness", briVal);
+    drawSliderBar(38, 104, 594, 48, frac, COL_WARN, "Brightness", briVal);
 }
 
 void DashboardUI::drawSettingsDevice(const SettingsViewData &d) {
@@ -1003,75 +1028,98 @@ void DashboardUI::drawSettingsDevice(const SettingsViewData &d) {
     drawSettingsHeader("Device Settings");
     _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
 
-    // Top Card: Display Brightness (x=20..780, y=76..184)
-    _gfx->fillRoundRect(20, 76, 760, 108, 14, COL_CARD_OFF);
-    _gfx->drawRoundRect(20, 76, 760, 108, 14, COL_BORDER_OFF);
+    // Top Card: Display Brightness (x=20..780, y=72..164, h=92)
+    _gfx->fillRoundRect(20, 72, 760, 92, 12, COL_CARD_OFF);
+    _gfx->drawRoundRect(20, 72, 760, 92, 12, COL_BORDER_OFF);
     _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    drawClippedText(*_gfx, "Display Brightness (drag slider or tap - / +)", 38, 96, 680, middle_left, COL_WARN);
+    drawClippedText(*_gfx, "Display Brightness (drag slider or tap - / +)", 38, 89, 680, middle_left, COL_WARN);
     redrawDeviceBrightnessOnly(d.brightness);
-    drawButton(646, 114, 54, 54, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
-    drawButton(710, 114, 54, 54, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(646, 104, 54, 48, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(710, 104, 54, 48, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
 
-    // Bottom-Left Card: Screen Sleep & Power (x=20..392, y=198..426)
-    _gfx->fillRoundRect(20, 198, 372, 228, 14, COL_CARD_OFF);
-    _gfx->drawRoundRect(20, 198, 372, 228, 14, COL_BORDER_OFF);
+    // Middle Card: "Okay Nabu" Voice Assistant (x=20..780, y=172..232, h=60)
+    _gfx->fillRoundRect(20, 172, 760, 60, 12, COL_CARD_OFF);
+    _gfx->drawRoundRect(20, 172, 760, 60, 12, d.voiceEnabled ? COL_OK : COL_BORDER_OFF);
+    drawMicIcon(*_gfx, 42, 202, d.voiceEnabled ? COL_OK : COL_TEXT_MUTED, !d.voiceEnabled);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    const char *vLbl = !d.voiceMicSignalOk ? "Nabu (Check S1/S0!)" : "Okay Nabu Voice";
+    drawClippedText(*_gfx, vLbl, 62, 202, 178, middle_left, !d.voiceMicSignalOk ? COL_WARN : COL_OK);
+
+    drawButton(246, 182, 146, 40,
+               d.voiceEnabled ? "Wake: ON" : "Wake: OFF",
+               d.voiceEnabled ? COL_OK : COL_BORDER_OFF,
+               d.voiceEnabled ? TFT_BLACK : COL_TEXT_MUTED,
+               d.voiceEnabled ? COL_OK : COL_BORDER_OFF);
+
+    drawButton(402, 182, 134, 40,
+               d.voiceTtsEnabled ? "TTS: ON" : "TTS: OFF",
+               d.voiceTtsEnabled ? 0x12A5 : COL_BG,
+               d.voiceTtsEnabled ? COL_CYAN : COL_TEXT_MUTED,
+               d.voiceTtsEnabled ? COL_CYAN : COL_BORDER_OFF);
+
+    char gainLbl[24];
+    snprintf(gainLbl, sizeof(gainLbl), "Gain: %ux", (unsigned)d.voiceMicGain);
+    drawButton(546, 182, 110, 40, gainLbl, COL_BG, COL_TEXT_MAIN, COL_BORDER_OFF);
+    drawButton(666, 182, 100, 40, "Speak", COL_CYAN, TFT_BLACK, COL_CYAN);
+
+    // Bottom-Left Card: Screen Sleep & Power (x=20..392, y=240..434, h=194)
+    _gfx->fillRoundRect(20, 240, 372, 194, 14, COL_CARD_OFF);
+    _gfx->drawRoundRect(20, 240, 372, 194, 14, COL_BORDER_OFF);
 
     _gfx->setFont(&fonts::FreeSansBold12pt7b);
-    drawClippedText(*_gfx, "Screen Sleep", 36, 222, 180, middle_left, COL_CYAN);
+    drawClippedText(*_gfx, "Screen Sleep", 36, 262, 180, middle_left, COL_CYAN);
     char slpBadge[20];
     if (d.dimTimeoutSec == 0) snprintf(slpBadge, sizeof(slpBadge), "Never");
     else if (d.dimTimeoutSec < 60) snprintf(slpBadge, sizeof(slpBadge), "%us", (unsigned)d.dimTimeoutSec);
     else snprintf(slpBadge, sizeof(slpBadge), "%u min", (unsigned)(d.dimTimeoutSec / 60));
-    drawBadge(266, 208, 110, 28, slpBadge,
+    drawBadge(266, 249, 110, 26, slpBadge,
               d.dimTimeoutSec > 0 ? 0x12A5 : COL_BORDER_OFF,
               d.dimTimeoutSec > 0 ? COL_OK : COL_TEXT_MUTED);
 
-    // Timeout stepper row (y=252..292)
+    // Timeout stepper row (y=286..322)
     _gfx->setFont(&fonts::FreeSans9pt7b);
-    drawClippedText(*_gfx, "Timeout:", 36, 272, 86, middle_left, COL_TEXT_MUTED);
+    drawClippedText(*_gfx, "Timeout:", 36, 304, 86, middle_left, COL_TEXT_MUTED);
     _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    drawClippedText(*_gfx, slpBadge, 128, 272, 92, middle_left, COL_TEXT_MAIN);
-    drawButton(242, 252, 60, 40, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
-    drawButton(312, 252, 64, 40, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawClippedText(*_gfx, slpBadge, 128, 304, 92, middle_left, COL_TEXT_MAIN);
+    drawButton(242, 286, 60, 36, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(312, 286, 64, 36, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
 
-    // Sleep mode toggle row (y=304..344)
+    // Sleep mode toggle row (y=330..366)
     _gfx->setFont(&fonts::FreeSans9pt7b);
-    drawClippedText(*_gfx, "Sleep Mode:", 36, 324, 118, middle_left, COL_TEXT_MUTED);
-    drawButton(176, 304, 200, 40,
+    drawClippedText(*_gfx, "Sleep Mode:", 36, 348, 118, middle_left, COL_TEXT_MUTED);
+    drawButton(176, 330, 200, 36,
                d.sleepTurnOff ? "Screen Off (0%)" : "Dim Screen (10%)",
                d.sleepTurnOff ? 0x4810 : COL_BG,
                d.sleepTurnOff ? COL_YELLOW : COL_CYAN,
                d.sleepTurnOff ? COL_WARN : COL_BORDER_OFF);
 
-    // Quick Sleep Now & Reboot buttons (y=360..410)
-    drawButton(36,  360, 164, 50, "Sleep Now", COL_CYAN, TFT_BLACK, COL_CYAN);
-    drawButton(212, 360, 164, 50, "Reboot",    COL_BORDER_OFF, COL_ERR, COL_ERR);
+    // Quick Sleep Now & Reboot buttons (y=378..422)
+    drawButton(36,  378, 164, 44, "Sleep Now", COL_CYAN, TFT_BLACK, COL_CYAN);
+    drawButton(212, 378, 164, 44, "Reboot",    COL_BORDER_OFF, COL_ERR, COL_ERR);
 
-    // Bottom-Right Card: Do Not Disturb (x=408..780, y=198..426)
-    _gfx->fillRoundRect(408, 198, 372, 228, 14, COL_CARD_OFF);
-    _gfx->drawRoundRect(408, 198, 372, 228, 14, d.dndActiveNow ? COL_PURPLE : COL_BORDER_OFF);
+    // Bottom-Right Card: Do Not Disturb (x=408..780, y=240..434, h=194)
+    _gfx->fillRoundRect(408, 240, 372, 194, 14, COL_CARD_OFF);
+    _gfx->drawRoundRect(408, 240, 372, 194, 14, d.dndActiveNow ? COL_PURPLE : COL_BORDER_OFF);
 
     _gfx->setFont(&fonts::FreeSansBold12pt7b);
-    drawClippedText(*_gfx, "Do Not Disturb", 422, 222, 200, middle_left, COL_PURPLE);
-    drawButton(656, 206, 110, 36,
+    drawClippedText(*_gfx, "Do Not Disturb", 422, 262, 200, middle_left, COL_PURPLE);
+    drawButton(656, 247, 110, 34,
                d.dndEnabled ? "ON" : "OFF",
                d.dndEnabled ? COL_PURPLE : COL_BORDER_OFF,
                d.dndEnabled ? TFT_WHITE : COL_TEXT_MUTED,
                d.dndEnabled ? TFT_WHITE : COL_TEXT_MUTED,
                true);
 
+    // Auto Schedule toggle (y=292..328)
     _gfx->setFont(&fonts::FreeSans9pt7b);
-    drawClippedText(*_gfx, "Mutes toasts & dims (112 still alerts)", 422, 258, 344, middle_left, COL_TEXT_MUTED);
-
-    // Auto Schedule toggle (y=282..322)
-    drawClippedText(*_gfx, "Quiet Schedule:", 422, 302, 142, middle_left, COL_TEXT_MUTED);
-    drawButton(576, 282, 190, 40,
+    drawClippedText(*_gfx, "Quiet Schedule:", 422, 310, 142, middle_left, COL_TEXT_MUTED);
+    drawButton(576, 292, 190, 36,
                d.dndSchedule ? "Schedule: ON" : "Schedule: OFF",
                d.dndSchedule ? 0x12A5 : COL_BG,
                d.dndSchedule ? COL_OK : COL_TEXT_MUTED,
                d.dndSchedule ? COL_OK : COL_BORDER_OFF);
 
-    // Start & End Hour steppers (y=338..410)
+    // Start & End Hour steppers (y=346..420)
     char sHour[12], eHour[12];
     snprintf(sHour, sizeof(sHour), "%02u:00", (unsigned)d.dndStartHour);
     snprintf(eHour, sizeof(eHour), "%02u:00", (unsigned)d.dndEndHour);
@@ -1080,15 +1128,15 @@ void DashboardUI::drawSettingsDevice(const SettingsViewData &d) {
     drawClippedText(*_gfx, "From:", 422, 354, 56, middle_left, COL_TEXT_MUTED);
     _gfx->setFont(&fonts::FreeSansBold9pt7b);
     drawClippedText(*_gfx, sHour, 482, 354, 62, middle_left, COL_TEXT_MAIN);
-    drawButton(422, 372, 74, 38, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
-    drawButton(506, 372, 74, 38, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(422, 376, 74, 42, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(506, 376, 74, 42, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
 
     _gfx->setFont(&fonts::FreeSans9pt7b);
     drawClippedText(*_gfx, "To:", 604, 354, 38, middle_left, COL_TEXT_MUTED);
     _gfx->setFont(&fonts::FreeSansBold9pt7b);
     drawClippedText(*_gfx, eHour, 646, 354, 62, middle_left, COL_TEXT_MAIN);
-    drawButton(604, 372, 74, 38, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
-    drawButton(690, 372, 76, 38, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(604, 376, 74, 42, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(690, 376, 76, 42, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
 
     drawToast();
 }
@@ -1485,6 +1533,413 @@ void DashboardUI::drawTileConfig(const TileConfigViewData &d) {
 }
 
 // ============================================================================
+// Voice Assistant Overlay ("Okay Nabu" + Home Assistant Assist)
+// ============================================================================
+void DashboardUI::redrawVoiceLevelOnly(uint8_t levelPct, uint16_t barColor) {
+    if (!_gfx || _view != ScreenView::VOICE_ASSIST) return;
+    int16_t bx = 48, by = 132, bw = 704, bh = 26;
+    _gfx->fillRoundRect(bx, by, bw, bh, 13, COL_BG);
+    _gfx->drawRoundRect(bx, by, bw, bh, 13, COL_BORDER_OFF);
+    int16_t innerW = bw - 8;
+    int16_t fillW = (int16_t)(((int32_t)innerW * constrain((int)levelPct, 0, 100)) / 100);
+    if (fillW > 8) {
+        _gfx->fillRoundRect(bx + 4, by + 4, fillW, bh - 8, 9, barColor);
+    }
+}
+
+void DashboardUI::drawVoiceOverlay(const VoiceOverlayData &v) {
+    if (!_gfx) return;
+    _view = ScreenView::VOICE_ASSIST;
+
+    uint16_t accent = COL_OK;
+    const char *badgeTxt = "LISTENING";
+    if (v.stateCode == 2)      { accent = COL_CYAN;   badgeTxt = "THINKING"; }
+    else if (v.stateCode == 3) { accent = COL_PURPLE; badgeTxt = "SPEAKING"; }
+    else if (v.stateCode == 4) { accent = COL_OK;     badgeTxt = "DONE"; }
+    else if (v.stateCode == 5) { accent = COL_ERR;    badgeTxt = "ERROR"; }
+
+    // Top bar
+    _headerSpr.fillScreen(COL_BAR);
+    _headerSpr.drawFastHLine(0, BAR_H - 1, SCREEN_W, accent);
+    _headerSpr.drawFastHLine(0, BAR_H - 2, SCREEN_W, accent);
+    _headerSpr.fillCircle(34, BAR_H / 2, 18, accent);
+    drawMicIcon(_headerSpr, 34, BAR_H / 2, (v.stateCode == 5 || v.stateCode == 3) ? TFT_WHITE : TFT_BLACK, false);
+    _headerSpr.setFont(&fonts::FreeSansBold12pt7b);
+    drawClippedText(_headerSpr, "Home Assistant Assist  -  \"Okay Nabu\"", 64, BAR_H / 2, 540, middle_left, COL_TEXT_MAIN);
+
+    _headerSpr.fillRoundRect(634, 14, 146, 36, 10, accent);
+    _headerSpr.setFont(&fonts::FreeSansBold9pt7b);
+    _headerSpr.setTextDatum(middle_center);
+    _headerSpr.setTextColor((v.stateCode == 5 || v.stateCode == 3) ? TFT_WHITE : TFT_BLACK);
+    _headerSpr.drawString(badgeTxt, 707, 32);
+    _headerSpr.pushSprite(_gfx, 0, 0);
+
+    _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
+
+    // 1. Status & Microphone Level Card (y=76..170)
+    _gfx->fillRoundRect(28, 76, 744, 94, 14, COL_CARD_OFF);
+    _gfx->drawRoundRect(28, 76, 744, 94, 14, accent);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    String stClean = ConfigStore::sanitizeAscii(v.statusLine, 64);
+    drawClippedText(*_gfx, stClean.c_str(), 48, 104, 704, middle_left,
+                    !v.micSignalOk ? COL_WARN : COL_TEXT_MAIN);
+    redrawVoiceLevelOnly(v.stateCode == 1 ? max((uint8_t)4, v.micLevelPct) : (v.stateCode == 3 ? 65 : 0), accent);
+
+    // 2. "You said" Card (y=180..264)
+    _gfx->fillRoundRect(28, 180, 744, 84, 14, COL_CARD_OFF);
+    _gfx->drawRoundRect(28, 180, 744, 84, 14, COL_BORDER_OFF);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    drawClippedText(*_gfx, "YOU SAID:", 48, 202, 200, middle_left, COL_CYAN);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    String trClean = v.transcript.isEmpty()
+                         ? String(v.stateCode == 1 ? "..." : "(no speech transcribed)")
+                         : ("\"" + ConfigStore::sanitizeAscii(v.transcript, 74) + "\"");
+    drawClippedText(*_gfx, trClean.c_str(), 48, 236, 704, middle_left,
+                    v.transcript.isEmpty() ? COL_TEXT_MUTED : COL_TEXT_MAIN);
+
+    // 3. "Home Assistant" Reply Card (y=274..372)
+    _gfx->fillRoundRect(28, 274, 744, 98, 14, COL_CARD_OFF);
+    _gfx->drawRoundRect(28, 274, 744, 98, 14, COL_BORDER_OFF);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    drawClippedText(*_gfx, "HOME ASSISTANT:", 48, 296, 240, middle_left, COL_OK);
+
+    String repClean = ConfigStore::sanitizeAscii(v.responseText, 140);
+    if (repClean.isEmpty()) {
+        _gfx->setFont(&fonts::FreeSans9pt7b);
+        drawClippedText(*_gfx, v.stateCode <= 2 ? "Waiting for response..." : "",
+                        48, 330, 704, middle_left, COL_TEXT_MUTED);
+    } else {
+        _gfx->setFont(&fonts::FreeSansBold12pt7b);
+        if (_gfx->textWidth(repClean.c_str()) <= 700) {
+            drawClippedText(*_gfx, repClean.c_str(), 48, 332, 704, middle_left, COL_TEXT_MAIN);
+        } else {
+            // 2-line wrap
+            int splitAt = min((int)repClean.length(), 54);
+            int sp = repClean.lastIndexOf(' ', splitAt);
+            if (sp > 20) splitAt = sp;
+            String l1 = repClean.substring(0, splitAt);
+            String l2 = repClean.substring(splitAt);
+            l2.trim();
+            _gfx->setFont(&fonts::FreeSansBold9pt7b);
+            drawClippedText(*_gfx, l1.c_str(), 48, 322, 704, middle_left, COL_TEXT_MAIN);
+            drawClippedText(*_gfx, l2.c_str(), 48, 348, 704, middle_left, COL_TEXT_MAIN);
+        }
+    }
+
+    // 4. Bottom Action Buttons (y=382..434)
+    if (v.stateCode == 1) {
+        drawButton(140, 382, 240, 50, "Done / Send", COL_OK, TFT_BLACK, COL_OK, true);
+        drawButton(420, 382, 240, 50, "Cancel",      COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    } else {
+        drawButton(140, 382, 240, 50, "Speak Again", COL_CYAN, TFT_BLACK, COL_CYAN, true);
+        drawButton(420, 382, 240, 50, "Close",       COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    }
+
+    drawToast();
+}
+
+// ============================================================================
+// Home Assistant Syncing & OTA Update Screens
+// ============================================================================
+void DashboardUI::drawSyncingScreen(size_t scanned, size_t kept, const char *subtitle) {
+    if (!_gfx) return;
+    bool firstFrame = (_view != ScreenView::SYNCING);
+    _view = ScreenView::SYNCING;
+
+    if (firstFrame) {
+        drawHeader(0);
+        _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
+        _gfx->fillRoundRect(110, 126, 580, 232, 16, COL_CARD_OFF);
+        _gfx->drawRoundRect(110, 126, 580, 232, 16, COL_CYAN);
+
+        _gfx->setTextDatum(middle_center);
+        _gfx->setFont(&fonts::FreeSansBold18pt7b);
+        _gfx->setTextColor(COL_CYAN);
+        _gfx->drawString("Syncing Home Assistant...", SCREEN_W / 2, 174);
+
+        _gfx->setFont(&fonts::FreeSans9pt7b);
+        _gfx->setTextColor(COL_WARN);
+        _gfx->drawString(subtitle && *subtitle ? subtitle : "Please wait before tapping tiles", SCREEN_W / 2, 214);
+    }
+
+    // Update progress bar & counter cleanly without full-screen flicker
+    int16_t bx = 156, by = 248, bw = 488, bh = 26;
+    _gfx->fillRoundRect(bx, by, bw, bh, 13, COL_BG);
+    _gfx->drawRoundRect(bx, by, bw, bh, 13, COL_BORDER_OFF);
+    // Smooth indeterminate sweep while scanning unknown total count
+    int16_t sweepW = 136;
+    int16_t sweepX = bx + 4 + (int16_t)((scanned * 9U) % (unsigned)(bw - sweepW - 8));
+    _gfx->fillRoundRect(sweepX, by + 4, sweepW, bh - 8, 9, COL_OK);
+
+    _gfx->fillRect(130, 290, 540, 44, COL_CARD_OFF);
+    char stats[72];
+    if (scanned == 0) {
+        snprintf(stats, sizeof(stats), "Connecting to /api/states...");
+    } else {
+        snprintf(stats, sizeof(stats), "Scanned %u entities   |   Kept %u smart-home items",
+                 (unsigned)scanned, (unsigned)kept);
+    }
+    _gfx->setTextDatum(middle_center);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setTextColor(COL_TEXT_MAIN);
+    _gfx->drawString(stats, SCREEN_W / 2, 312);
+}
+
+void DashboardUI::drawOtaProgress(uint8_t pct, const char *status, bool isError) {
+    if (!_gfx) return;
+    bool firstFrame = (_view != ScreenView::OTA_PROGRESS);
+    _view = ScreenView::OTA_PROGRESS;
+
+    uint16_t accent = isError ? COL_ERR : (pct >= 100 ? COL_OK : COL_CYAN);
+    if (firstFrame || isError) {
+        _gfx->fillScreen(COL_BG);
+        _gfx->fillRoundRect(70, 74, 660, 332, 18, COL_CARD_OFF);
+        _gfx->drawRoundRect(70, 74, 660, 332, 18, accent);
+        _gfx->drawRoundRect(71, 75, 658, 330, 17, accent);
+
+        _gfx->setTextDatum(middle_center);
+        _gfx->setFont(&fonts::FreeSansBold18pt7b);
+        _gfx->setTextColor(accent);
+        _gfx->drawString(isError ? "OTA Update Failed" : "Firmware Update (OTA)", SCREEN_W / 2, 126);
+
+        _gfx->setFont(&fonts::FreeSans9pt7b);
+        _gfx->setTextColor(COL_TEXT_MUTED);
+        _gfx->drawString("Installed v" FW_VERSION "   |   Do not unplug power during update", SCREEN_W / 2, 164);
+    }
+
+    // Progress bar (y=204..248)
+    int16_t bx = 116, by = 204, bw = 568, bh = 44;
+    _gfx->fillRoundRect(bx, by, bw, bh, 14, COL_BG);
+    _gfx->drawRoundRect(bx, by, bw, bh, 14, COL_BORDER_OFF);
+    int16_t fillW = (int16_t)(((int32_t)(bw - 8) * constrain((int)pct, 0, 100)) / 100);
+    if (fillW > 8) {
+        _gfx->fillRoundRect(bx + 4, by + 4, fillW, bh - 8, 10, accent);
+    }
+    char pctTxt[16];
+    snprintf(pctTxt, sizeof(pctTxt), "%u%%", (unsigned)constrain((int)pct, 0, 100));
+    _gfx->setTextDatum(middle_center);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    _gfx->setTextColor(pct > 54 ? TFT_BLACK : COL_TEXT_MAIN);
+    _gfx->drawString(pctTxt, SCREEN_W / 2, by + bh / 2);
+
+    // Status message line
+    _gfx->fillRect(96, 266, 608, 44, COL_CARD_OFF);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    String clean = ConfigStore::sanitizeAscii(status ? String(status) : String(""), 58);
+    drawClippedText(*_gfx, clean.c_str(), SCREEN_W / 2, 288, 600, middle_center,
+                    isError ? COL_WARN : COL_TEXT_MAIN);
+
+    if (isError) {
+        drawButton(280, 330, 240, 54, "Back to Dashboard", COL_BORDER_OFF, COL_TEXT_MAIN, COL_CYAN, true);
+    }
+}
+
+// ============================================================================
+// True Dark Bedroom Alarm Clock, Setup & Ringing Screens
+// ============================================================================
+static void alarmNightPalette(uint8_t colorMode, uint16_t &fg, uint16_t &dim, uint16_t &border) {
+    switch (colorMode) {
+        case 1:  fg = 0x9260; dim = 0x5140; border = 0x30C0; break; // Dim Amber
+        case 2:  fg = 0x03E2; dim = 0x0221; border = 0x0140; break; // Dim Emerald
+        case 3:  fg = 0x73AE; dim = 0x4228; border = 0x2945; break; // Dim Stealth Gray
+        default: fg = 0x9800; dim = 0x5000; border = 0x3000; break; // Deep Red (best for sleep)
+    }
+}
+
+static const char *alarmRepeatLabel(uint8_t r) {
+    if (r == 0) return "ONCE";
+    if (r == 2) return "MON-FRI";
+    return "DAILY";
+}
+
+static const char *alarmColorLabel(uint8_t c) {
+    if (c == 1) return "Amber";
+    if (c == 2) return "Emerald";
+    if (c == 3) return "Gray";
+    return "Deep Red";
+}
+
+void DashboardUI::drawAlarmClock(const AlarmClockViewData &d) {
+    if (!_gfx) return;
+    _view = ScreenView::ALARM_CLOCK;
+
+    uint16_t fg, dim, border;
+    alarmNightPalette(d.colorMode, fg, dim, border);
+
+    // 100% True Black background for pitch-dark bedrooms
+    _gfx->fillScreen(TFT_BLACK);
+
+    // Tiny subtle top-right status dot (Wi-Fi / DnD) in dim palette
+    if (!d.wifiConnected) {
+        _gfx->setTextDatum(top_right);
+        _gfx->setFont(&fonts::Font0);
+        _gfx->setTextColor(dim);
+        _gfx->drawString("OFFLINE", SCREEN_W - 18, 12);
+    } else if (d.dndActive) {
+        drawMoonIcon(*_gfx, SCREEN_W - 26, 22, 8, dim, TFT_BLACK);
+    }
+
+    // Giant centered True Dark clock (HH:MM)
+    _gfx->setTextDatum(middle_center);
+    _gfx->setFont(&fonts::FreeSansBold24pt7b);
+    _gfx->setTextSize(3.0f, 3.0f);
+    _gfx->setTextColor(fg);
+    _gfx->drawString(d.timeStr.c_str(), SCREEN_W / 2, 168);
+    _gfx->setTextSize(1.0f, 1.0f);
+
+    // Subtle date + optional bedroom sensor reading
+    String sub = d.dateStr;
+    if (!d.sensorText.isEmpty()) {
+        if (!sub.isEmpty()) sub += "   |   ";
+        sub += ConfigStore::sanitizeAscii(d.sensorText, 24);
+    }
+    if (!sub.isEmpty()) {
+        _gfx->setFont(&fonts::FreeSansBold12pt7b);
+        _gfx->setTextColor(dim);
+        _gfx->drawString(sub.c_str(), SCREEN_W / 2, 272);
+    }
+
+    // Interactive Alarm Status Pill (y=312..366) — tap to toggle armed ON/OFF!
+    char almTxt[40];
+    if (d.snoozeActive) {
+        snprintf(almTxt, sizeof(almTxt), "SNOOZED  ->  %02u:%02u", (unsigned)d.snoozeHour, (unsigned)d.snoozeMinute);
+    } else if (d.alarmEnabled) {
+        snprintf(almTxt, sizeof(almTxt), "ALARM  %02u:%02u  (%s)",
+                 (unsigned)d.alarmHour, (unsigned)d.alarmMinute, alarmRepeatLabel(d.repeatMode));
+    } else {
+        snprintf(almTxt, sizeof(almTxt), "ALARM OFF  (%02u:%02u)",
+                 (unsigned)d.alarmHour, (unsigned)d.alarmMinute);
+    }
+    _gfx->fillRoundRect(200, 312, 400, 52, 14, TFT_BLACK);
+    _gfx->drawRoundRect(200, 312, 400, 52, 14, (d.alarmEnabled || d.snoozeActive) ? fg : border);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    _gfx->setTextColor((d.alarmEnabled || d.snoozeActive) ? fg : dim);
+    _gfx->drawString(almTxt, SCREEN_W / 2, 338);
+
+    // Ultra-dim bottom bar buttons (pure black fill + faint border, zero glare!)
+    char briBtn[24];
+    if (d.nightBri == 0) snprintf(briBtn, sizeof(briBtn), "Night: OFF");
+    else snprintf(briBtn, sizeof(briBtn), "Night: %u%%", (unsigned)d.nightBri);
+
+    drawButton(28,  408, 210, 50, "Dashboard",   TFT_BLACK, dim, border);
+    drawButton(295, 408, 210, 50, "Alarm Setup", TFT_BLACK, dim, border);
+    drawButton(562, 408, 210, 50, briBtn,        TFT_BLACK, dim, border);
+}
+
+void DashboardUI::drawAlarmSetup(const AlarmClockViewData &d) {
+    if (!_gfx) return;
+    _view = ScreenView::ALARM_SETUP;
+
+    drawSettingsHeader("Alarm Clock Setup", d.alarmEnabled ? "ARMED" : "OFF");
+    _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, TFT_BLACK);
+
+    // Left Card: Alarm Time & Arm Toggle (x=22..406, y=78..424)
+    _gfx->fillRoundRect(22, 78, 384, 346, 14, 0x0841);
+    _gfx->drawRoundRect(22, 78, 384, 346, 14, d.alarmEnabled ? COL_OK : COL_BORDER_OFF);
+
+    _gfx->setTextDatum(middle_center);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setTextColor(COL_TEXT_MUTED);
+    _gfx->drawString("ALARM TIME", 214, 102);
+
+    char hh[6], mm[6];
+    snprintf(hh, sizeof(hh), "%02u", (unsigned)d.alarmHour);
+    snprintf(mm, sizeof(mm), "%02u", (unsigned)d.alarmMinute);
+
+    _gfx->setFont(&fonts::FreeSansBold24pt7b);
+    _gfx->setTextColor(d.alarmEnabled ? COL_CYAN : COL_TEXT_MUTED);
+    _gfx->drawString(hh, 128, 166);
+    _gfx->drawString(":", 214, 162);
+    _gfx->drawString(mm, 300, 166);
+
+    // Hour & Minute steppers
+    drawButton(46,  212, 74, 48, "-1h", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED);
+    drawButton(132, 212, 74, 48, "+1h", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED);
+    drawButton(222, 212, 74, 48, "-5m", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED);
+    drawButton(308, 212, 74, 48, "+5m", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED);
+
+    // Big Arm ON/OFF & Repeat buttons
+    drawButton(46,  280, 336, 56,
+               d.alarmEnabled ? "ALARM: ON" : "ALARM: OFF",
+               d.alarmEnabled ? COL_OK : COL_BORDER_OFF,
+               d.alarmEnabled ? TFT_BLACK : COL_TEXT_MAIN,
+               d.alarmEnabled ? COL_OK : COL_TEXT_MUTED, true);
+
+    char repLbl[28];
+    snprintf(repLbl, sizeof(repLbl), "Repeat: %s", alarmRepeatLabel(d.repeatMode));
+    drawButton(46, 352, 336, 52, repLbl, COL_BG, COL_CYAN, COL_BORDER_OFF);
+
+    // Right Card: Bedroom True-Dark Options (x=422..778, y=78..424)
+    _gfx->fillRoundRect(422, 78, 356, 346, 14, 0x0841);
+    _gfx->drawRoundRect(422, 78, 356, 346, 14, COL_BORDER_OFF);
+
+    _gfx->setTextDatum(middle_left);
+    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    _gfx->setTextColor(COL_WARN);
+    _gfx->drawString("Bedroom Night Mode", 442, 106);
+
+    // First Screen toggle
+    drawButton(442, 134, 316, 52,
+               d.alarmHomeEnabled ? "First Screen: ALARM CLOCK" : "First Screen: DASHBOARD",
+               d.alarmHomeEnabled ? 0x12A5 : COL_BG,
+               d.alarmHomeEnabled ? COL_OK : COL_TEXT_MUTED,
+               d.alarmHomeEnabled ? COL_OK : COL_BORDER_OFF);
+
+    // Night Color selector
+    char colLbl[32];
+    snprintf(colLbl, sizeof(colLbl), "Night Color: %s", alarmColorLabel(d.colorMode));
+    uint16_t pFg, pDim, pBrd;
+    alarmNightPalette(d.colorMode, pFg, pDim, pBrd);
+    drawButton(442, 202, 316, 52, colLbl, TFT_BLACK, pFg, pFg);
+
+    // Night Brightness (1%..25%)
+    char briLbl[28];
+    snprintf(briLbl, sizeof(briLbl), "Night Glow: %u%%", (unsigned)d.nightBri);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    drawClippedText(*_gfx, briLbl, 442, 294, 160, middle_left, COL_TEXT_MAIN);
+    drawButton(614, 270, 68, 48, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+    drawButton(690, 270, 68, 48, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
+
+    // Test Ring & Done buttons
+    drawButton(442, 352, 152, 52, "Test Ring", COL_WARN, TFT_BLACK, COL_WARN);
+    drawButton(606, 352, 152, 52, "Night Clock", COL_CYAN, TFT_BLACK, COL_CYAN);
+
+    drawToast();
+}
+
+void DashboardUI::drawAlarmRinging(const AlarmClockViewData &d) {
+    if (!_gfx) return;
+    _view = ScreenView::ALARM_RINGING;
+
+    _gfx->fillScreen(0x2080); // Deep warm sunrise amber-black
+    for (int i = 0; i < 6; i++) {
+        _gfx->drawRect(i, i, SCREEN_W - 2 * i, SCREEN_H - 2 * i, (i < 3) ? COL_WARN : COL_YELLOW);
+    }
+
+    _gfx->setTextDatum(middle_center);
+    _gfx->setFont(&fonts::FreeSansBold18pt7b);
+    _gfx->setTextColor(COL_YELLOW);
+    _gfx->drawString("ALARM  RINGING", SCREEN_W / 2, 66);
+
+    _gfx->setFont(&fonts::FreeSansBold24pt7b);
+    _gfx->setTextSize(2.5f, 2.5f);
+    _gfx->setTextColor(TFT_WHITE);
+    _gfx->drawString(d.timeStr.c_str(), SCREEN_W / 2, 178);
+    _gfx->setTextSize(1.0f, 1.0f);
+
+    if (!d.dateStr.isEmpty()) {
+        _gfx->setFont(&fonts::FreeSansBold12pt7b);
+        _gfx->setTextColor(COL_WARN);
+        _gfx->drawString(d.dateStr.c_str(), SCREEN_W / 2, 270);
+    }
+
+    char snzLbl[28];
+    snprintf(snzLbl, sizeof(snzLbl), "SNOOZE (%um)", (unsigned)d.snoozeMin);
+    drawButton(48,  326, 336, 108, snzLbl,       COL_CYAN, TFT_BLACK, TFT_WHITE, true);
+    drawButton(416, 326, 336, 108, "STOP ALARM", COL_OK,   TFT_BLACK, TFT_WHITE, true);
+}
+
+// ============================================================================
 // On-Screen Touch Keyboard (800x480)
 // ============================================================================
 const char *DashboardUI::kbRowChars(int row) const {
@@ -1618,6 +2073,53 @@ HitResult DashboardUI::hitTest(int16_t x, int16_t y) const {
         if (inRect(x, y, 200, 376, 400, 88)) {
             r.area = HitArea::EMERGENCY_DISMISS;
         }
+        return r;
+    }
+
+    // 0a. Voice Assistant Overlay
+    if (_view == ScreenView::VOICE_ASSIST) {
+        if (inRect(x, y, 134, 376, 252, 62)) { r.area = HitArea::VOICE_DONE_OR_RETRY; return r; }
+        if (inRect(x, y, 414, 376, 252, 62)) { r.area = HitArea::VOICE_CANCEL; return r; }
+        return r;
+    }
+
+    // 0a2. Syncing & OTA Progress screens (block accidental taps while busy!)
+    if (_view == ScreenView::SYNCING) {
+        return r;
+    }
+    if (_view == ScreenView::OTA_PROGRESS) {
+        if (inRect(x, y, 270, 324, 260, 66)) { r.area = HitArea::OTA_DISMISS; }
+        return r;
+    }
+
+    // 0a3. True Dark Bedroom Alarm Clock, Setup & Ringing views
+    if (_view == ScreenView::ALARM_RINGING) {
+        if (inRect(x, y, 40,  316, 352, 126)) { r.area = HitArea::ALM_RING_SNOOZE; return r; }
+        if (inRect(x, y, 408, 316, 352, 126)) { r.area = HitArea::ALM_RING_STOP; return r; }
+        return r;
+    }
+    if (_view == ScreenView::ALARM_CLOCK) {
+        if (inRect(x, y, 190, 304, 420, 68))  { r.area = HitArea::ALM_TOGGLE_ARM; return r; }
+        if (inRect(x, y, 18,  398, 230, 70))  { r.area = HitArea::ALM_OPEN_DASH; return r; }
+        if (inRect(x, y, 285, 398, 230, 70))  { r.area = HitArea::ALM_OPEN_SETUP; return r; }
+        if (inRect(x, y, 552, 398, 230, 70))  { r.area = HitArea::ALM_CYCLE_DIM; return r; }
+        if (y < 304)                          { r.area = HitArea::ALM_OPEN_DASH; return r; }
+        return r;
+    }
+    if (_view == ScreenView::ALARM_SETUP) {
+        if (inRect(x, y, 0,   0,   150, BAR_H + 8)) { r.area = HitArea::ALM_SET_BACK; return r; }
+        if (inRect(x, y, 42,  208, 82,  56))  { r.area = HitArea::ALM_SET_HOUR_DEC; return r; }
+        if (inRect(x, y, 128, 208, 82,  56))  { r.area = HitArea::ALM_SET_HOUR_INC; return r; }
+        if (inRect(x, y, 218, 208, 82,  56))  { r.area = HitArea::ALM_SET_MIN_DEC; return r; }
+        if (inRect(x, y, 304, 208, 82,  56))  { r.area = HitArea::ALM_SET_MIN_INC; return r; }
+        if (inRect(x, y, 42,  276, 344, 64))  { r.area = HitArea::ALM_SET_TOGGLE; return r; }
+        if (inRect(x, y, 42,  348, 344, 60))  { r.area = HitArea::ALM_SET_REPEAT; return r; }
+        if (inRect(x, y, 438, 130, 324, 60))  { r.area = HitArea::ALM_SET_HOME_TOGGLE; return r; }
+        if (inRect(x, y, 438, 198, 324, 60))  { r.area = HitArea::ALM_SET_COLOR; return r; }
+        if (inRect(x, y, 610, 266, 74,  56))  { r.area = HitArea::ALM_SET_BRI_DEC; return r; }
+        if (inRect(x, y, 686, 266, 74,  56))  { r.area = HitArea::ALM_SET_BRI_INC; return r; }
+        if (inRect(x, y, 438, 348, 160, 60))  { r.area = HitArea::ALM_SET_TEST_RING; return r; }
+        if (inRect(x, y, 602, 348, 160, 60))  { r.area = HitArea::ALM_SET_BACK; return r; }
         return r;
     }
 
@@ -1779,24 +2281,34 @@ HitResult DashboardUI::hitTest(int16_t x, int16_t y) const {
             return r;
         }
         if (_view == ScreenView::SETTINGS_DEVICE) {
-            if (inRect(x, y, 30,  106, 610, 70)) {
+            if (inRect(x, y, 30,  98, 610, 62)) {
                 r.area = HitArea::DEV_BRI_SLIDER;
                 r.sliderFrac = constrain((float)(x - 38) / 594.0f, 0.0f, 1.0f);
                 return r;
             }
-            if (inRect(x, y, 642, 110, 62,  62)) { r.area = HitArea::DEV_BRI_DEC; return r; }
-            if (inRect(x, y, 706, 110, 62,  62)) { r.area = HitArea::DEV_BRI_INC; return r; }
-            if (inRect(x, y, 238, 248, 68,  48)) { r.area = HitArea::DEV_SLEEP_DEC; return r; }
-            if (inRect(x, y, 308, 248, 72,  48)) { r.area = HitArea::DEV_SLEEP_INC; return r; }
-            if (inRect(x, y, 172, 300, 208, 48)) { r.area = HitArea::DEV_SLEEP_MODE; return r; }
-            if (inRect(x, y, 32,  356, 172, 58)) { r.area = HitArea::DEV_SLEEP_NOW; return r; }
-            if (inRect(x, y, 208, 356, 172, 58)) { r.area = HitArea::DEV_REBOOT; return r; }
-            if (inRect(x, y, 648, 200, 126, 48)) { r.area = HitArea::DEV_DND_TOGGLE; return r; }
-            if (inRect(x, y, 572, 278, 198, 48)) { r.area = HitArea::DEV_DND_SCHED; return r; }
-            if (inRect(x, y, 418, 368, 82,  46)) { r.area = HitArea::DEV_DND_START_DEC; return r; }
-            if (inRect(x, y, 502, 368, 82,  46)) { r.area = HitArea::DEV_DND_START_INC; return r; }
-            if (inRect(x, y, 600, 368, 82,  46)) { r.area = HitArea::DEV_DND_END_DEC; return r; }
-            if (inRect(x, y, 686, 368, 84,  46)) { r.area = HitArea::DEV_DND_END_INC; return r; }
+            if (inRect(x, y, 642, 100, 62,  56)) { r.area = HitArea::DEV_BRI_DEC; return r; }
+            if (inRect(x, y, 706, 100, 62,  56)) { r.area = HitArea::DEV_BRI_INC; return r; }
+
+            // Voice ("Okay Nabu") controls row (y=176..228)
+            if (inRect(x, y, 242, 176, 154, 50)) { r.area = HitArea::DEV_VOICE_TOGGLE; return r; }
+            if (inRect(x, y, 398, 176, 142, 50)) { r.area = HitArea::DEV_VOICE_TTS; return r; }
+            if (inRect(x, y, 542, 176, 118, 50)) { r.area = HitArea::DEV_VOICE_GAIN; return r; }
+            if (inRect(x, y, 662, 176, 110, 50)) { r.area = HitArea::DEV_VOICE_TEST; return r; }
+
+            // Screen Sleep card (y=240..434)
+            if (inRect(x, y, 238, 282, 68,  44)) { r.area = HitArea::DEV_SLEEP_DEC; return r; }
+            if (inRect(x, y, 308, 282, 72,  44)) { r.area = HitArea::DEV_SLEEP_INC; return r; }
+            if (inRect(x, y, 172, 326, 208, 44)) { r.area = HitArea::DEV_SLEEP_MODE; return r; }
+            if (inRect(x, y, 32,  374, 172, 52)) { r.area = HitArea::DEV_SLEEP_NOW; return r; }
+            if (inRect(x, y, 208, 374, 172, 52)) { r.area = HitArea::DEV_REBOOT; return r; }
+
+            // Do Not Disturb card (y=240..434)
+            if (inRect(x, y, 648, 243, 126, 44)) { r.area = HitArea::DEV_DND_TOGGLE; return r; }
+            if (inRect(x, y, 572, 288, 198, 44)) { r.area = HitArea::DEV_DND_SCHED; return r; }
+            if (inRect(x, y, 418, 372, 82,  50)) { r.area = HitArea::DEV_DND_START_DEC; return r; }
+            if (inRect(x, y, 502, 372, 82,  50)) { r.area = HitArea::DEV_DND_START_INC; return r; }
+            if (inRect(x, y, 600, 372, 82,  50)) { r.area = HitArea::DEV_DND_END_DEC; return r; }
+            if (inRect(x, y, 686, 372, 84,  50)) { r.area = HitArea::DEV_DND_END_INC; return r; }
             return r;
         }
         if (_view == ScreenView::SETTINGS_WIFI) {
@@ -1841,6 +2353,14 @@ HitResult DashboardUI::hitTest(int16_t x, int16_t y) const {
 
     // 3. Dashboard / Setup Header bar
     if (y <= BAR_H + 8) {
+        if (x >= 245 && x <= 350) {
+            r.area = HitArea::OPEN_CLOCK;
+            return r;
+        }
+        if (x >= MIC_X - 4 && x <= MIC_X + MIC_W + 4) {
+            r.area = HitArea::VOICE_MIC;
+            return r;
+        }
         if (x >= SET_X - 4 && x <= SET_X + SET_W + 4) {
             r.area = HitArea::OPEN_SETTINGS;
             return r;

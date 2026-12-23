@@ -4,6 +4,7 @@
 #include <vector>
 #include "DisplayHardware.h"
 #include "AppConfig.h"
+#include "I18n.h"
 #include "UniversalMeshNode.h"
 
 struct TileView {
@@ -168,6 +169,7 @@ enum class HitArea : uint8_t {
     DEV_VOICE_TTS,
     DEV_VOICE_GAIN,
     DEV_VOICE_TEST,
+    DEV_LANG_TOGGLE,
 
     // Set Wi-Fi
     WIFI_EDIT_SSID,
@@ -355,6 +357,8 @@ public:
     static constexpr uint16_t COL_YELLOW     = 0xFFE0;
 
     bool begin(LGFX_Display *gfx);
+    void setLanguage(UiLang lang) { _lang = lang; }
+    UiLang language() const { return _lang; }
 
     ScreenView currentView() const { return _view; }
     bool isInSetupMode() const { return _view == ScreenView::SETUP; }
@@ -427,6 +431,7 @@ private:
     LGFX_Sprite _toastSpr;
 
     ScreenView _view = ScreenView::DASHBOARD;
+    UiLang _lang = UiLang::EN;
     TileView _tiles[TILE_COUNT];
     uint8_t _haStatus = 1;
     uint8_t _brightnessPct = 85;

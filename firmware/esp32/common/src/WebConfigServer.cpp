@@ -545,6 +545,13 @@ static const char WEB_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 <label>Timezone (POSIX TZ)</label>
                 <input id="tzPosix" type="text" placeholder="CET-1CEST,M3.5.0,M10.5.0/3">
               </div>
+              <div class="field-sm">
+                <label>UI Language / 语言</label>
+                <select id="uiLang">
+                  <option value="0">English</option>
+                  <option value="1">&#31616;&#20307;&#20013;&#25991; (Simplified Chinese)</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -574,7 +581,7 @@ static const char WEB_HTML[] PROGMEM = R"rawliteral(<!doctype html>
           </div>
         </div>
 
-        <div class="card blue">
+        <div class="card blue" id="voiceCard">
           <h3>&ldquo;Okay Nabu&rdquo; On-Device Voice Assistant <span id="voiceDetail" class="badge ok">Ready</span></h3>
           <div class="row" style="margin-bottom:0.85rem;">
             <div class="field">
@@ -963,7 +970,11 @@ async function loadStatus() {
     mb.innerHTML = '<span class="status-dot"></span>' + (m.enabled ? ("Mesh: Ch " + (m.mesh_channel || "1")) : "Mesh: OFF");
     mb.className = "badge " + (m.enabled ? (m.registered ? "ok" : "purple") : "warn");
 
+    const hasAudio = (d.has_audio !== false);
     const vb = document.getElementById("voiceBadge");
+    vb.style.display = hasAudio ? "" : "none";
+    const vc = document.getElementById("voiceCard");
+    if (vc) vc.style.display = hasAudio ? "" : "none";
     vb.innerHTML = '<span class="status-dot"></span>' + (c.voice_enabled ? "Nabu: ON" : "Voice: PTT");
     vb.className = "badge " + (c.voice_enabled ? "ok" : "warn");
 
@@ -1000,6 +1011,7 @@ async function loadStatus() {
     document.getElementById("haUrl").value = c.ha_url || "";
     document.getElementById("haToken").placeholder = d.has_token ? "Token saved (leave blank to keep)" : "Paste Long-Lived Access Token";
     document.getElementById("tzPosix").value = c.tz_posix || "CET-1CEST,M3.5.0,M10.5.0/3";
+    document.getElementById("uiLang").value = String(c.ui_lang || 0);
     document.getElementById("brightness").value = c.brightness || 85;
     document.getElementById("briVal").textContent = (c.brightness || 85) + "%";
     document.getElementById("dimTimeout").value = c.dim_timeout || 0;
@@ -1156,6 +1168,7 @@ async function saveDevice() {
       dnd_start_h: parseInt(document.getElementById("dndStart").value, 10) || 22,
       dnd_end_h: parseInt(document.getElementById("dndEnd").value, 10) || 7,
       tz_posix: document.getElementById("tzPosix").value.trim(),
+      ui_lang: parseInt(document.getElementById("uiLang").value, 10) || 0,
       voice_enabled: document.getElementById("voiceEnabled").value === "true",
       voice_tts: document.getElementById("voiceTts").value === "true",
       voice_gain: parseInt(document.getElementById("voiceGain").value, 10) || 6
@@ -1399,6 +1412,7 @@ void WebConfigServer::handleStatus() {
 
     bool wifiOk = (WiFi.status() == WL_CONNECTED);
     doc["fw_version"] = FW_VERSION;
+    doc["has_audio"] = DisplayHardware::HAS_AUDIO;
     doc["default_password"] = (_cfg->webUser == "admin" && _cfg->webPass == "admin");
     doc["free_heap"] = (uint32_t)ESP.getFreeHeap();
     doc["free_psram"] = (uint32_t)ESP.getFreePsram();
@@ -1416,6 +1430,7 @@ void WebConfigServer::handleStatus() {
     cObj["ha_url"] = _cfg->haUrl;
     cObj["tz_posix"] = _cfg->tzPosix;
     cObj["brightness"] = _cfg->brightness;
+    cObj["ui_lang"] = _cfg->uiLang;
     cObj["dim_timeout"] = _cfg->dimTimeoutSec;
     cObj["sleep_off"] = _cfg->sleepTurnOff;
     cObj["dnd_enabled"] = _cfg->dndEnabled;
@@ -1556,6 +1571,7 @@ void WebConfigServer::handleSaveDevice() {
         return;
     }
     if (doc["brightness"].is<int>())     _cfg->brightness = (uint8_t)constrain(doc["brightness"].as<int>(), 1, 100);
+    if (doc["ui_lang"].is<int>())        _cfg->uiLang = (uint8_t)(doc["ui_lang"].as<int>() == 1 ? 1 : 0);
     if (doc["dim_timeout"].is<int>())    _cfg->dimTimeoutSec = (uint16_t)constrain(doc["dim_timeout"].as<int>(), 0, 86400);
     if (doc["sleep_off"].is<bool>())     _cfg->sleepTurnOff = doc["sleep_off"].as<bool>();
     if (doc["dnd_enabled"].is<bool>())   _cfg->dndEnabled = doc["dnd_enabled"].as<bool>();
@@ -1903,6 +1919,7 @@ void WebConfigServer::handleConfigDownload() {
     if (incSecrets) doc["ha_token"] = _cfg->haToken;
     doc["tz_posix"]         = _cfg->tzPosix;
     doc["brightness"]       = _cfg->brightness;
+    doc["ui_lang"]          = _cfg->uiLang;
     doc["dim_timeout"]      = _cfg->dimTimeoutSec;
     doc["sleep_off"]        = _cfg->sleepTurnOff;
     doc["dnd_enabled"]      = _cfg->dndEnabled;
@@ -1986,6 +2003,7 @@ void WebConfigServer::handleConfigRestore() {
         _cfg->haToken = doc["ha_token"].as<const char *>();
     if (doc["tz_posix"].is<const char *>())           _cfg->tzPosix = doc["tz_posix"].as<const char *>();
     if (doc["brightness"].is<int>())                  _cfg->brightness = (uint8_t)constrain(doc["brightness"].as<int>(), 1, 100);
+    if (doc["ui_lang"].is<int>())                     _cfg->uiLang = (uint8_t)(doc["ui_lang"].as<int>() == 1 ? 1 : 0);
     if (doc["dim_timeout"].is<int>())                 _cfg->dimTimeoutSec = (uint16_t)constrain(doc["dim_timeout"].as<int>(), 0, 86400);
     if (doc["sleep_off"].is<bool>())                  _cfg->sleepTurnOff = doc["sleep_off"].as<bool>();
     if (doc["dnd_enabled"].is<bool>())                _cfg->dndEnabled = doc["dnd_enabled"].as<bool>();

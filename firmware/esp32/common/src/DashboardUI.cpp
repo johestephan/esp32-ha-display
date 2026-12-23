@@ -62,15 +62,15 @@ void DashboardUI::setHeader(uint8_t haStatus, const char *title, const char *pag
     if (_view == ScreenView::DASHBOARD || _view == ScreenView::SETUP) {
         drawHeader(0);
     } else if (_view == ScreenView::SETTINGS_MENU) {
-        drawSettingsHeader("Settings", "ALARM ONLY");
+        drawSettingsHeader(tr(_lang, "Settings", "设置"), tr(_lang, "ALARM ONLY", "仅闹钟"));
     } else if (_view == ScreenView::SETTINGS_WIFI) {
-        drawSettingsHeader("Set Wi-Fi");
+        drawSettingsHeader(tr(_lang, "Set Wi-Fi", "Wi-Fi 设置"));
     } else if (_view == ScreenView::SETTINGS_HA) {
-        drawSettingsHeader("Set Home Assistant");
+        drawSettingsHeader(tr(_lang, "Set Home Assistant", "Home Assistant 设置"));
     } else if (_view == ScreenView::SETTINGS_UM) {
-        drawSettingsHeader("Set UniversalMesh");
+        drawSettingsHeader(tr(_lang, "Set UniversalMesh", "UniversalMesh 设置"));
     } else if (_view == ScreenView::SETTINGS_DEVICE) {
-        drawSettingsHeader("Device Settings");
+        drawSettingsHeader(tr(_lang, "Device Settings", "设备设置"), tr(_lang, "中文", "EN"));
     }
 }
 
@@ -272,22 +272,35 @@ void DashboardUI::drawClippedText(LovyanGFX &canvas, const char *txt, int16_t x,
     canvas.drawString(buf, x, y);
 }
 
+static bool hasUtf8NonAscii(const char *s) {
+    if (!s) return false;
+    while (*s) {
+        if ((uint8_t)(*s) >= 0x80) return true;
+        s++;
+    }
+    return false;
+}
+
 void DashboardUI::drawButton(int16_t x, int16_t y, int16_t w, int16_t h, const char *label,
                              uint16_t bg, uint16_t fg, uint16_t border, bool bigFont) {
     _gfx->fillRoundRect(x, y, w, h, 10, bg);
     _gfx->drawRoundRect(x, y, w, h, 10, border);
     int16_t maxW = w - 10;
-    const lgfx::IFont *f = bigFont ? (const lgfx::IFont *)&fonts::FreeSansBold12pt7b
-                                   : (const lgfx::IFont *)&fonts::FreeSansBold9pt7b;
-    _gfx->setFont(f);
-    if (bigFont && _gfx->textWidth(label) > maxW) {
-        _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    }
-    if (_gfx->textWidth(label) > maxW) {
-        _gfx->setFont(&fonts::FreeSans9pt7b);
-    }
-    if (_gfx->textWidth(label) > maxW) {
-        _gfx->setFont(&fonts::Font2);
+    if (hasUtf8NonAscii(label)) {
+        _gfx->setFont(&fonts::efontCN_16);
+    } else {
+        const lgfx::IFont *f = bigFont ? (const lgfx::IFont *)&fonts::FreeSansBold12pt7b
+                                       : (const lgfx::IFont *)&fonts::FreeSansBold9pt7b;
+        _gfx->setFont(f);
+        if (bigFont && _gfx->textWidth(label) > maxW) {
+            _gfx->setFont(&fonts::FreeSansBold9pt7b);
+        }
+        if (_gfx->textWidth(label) > maxW) {
+            _gfx->setFont(&fonts::FreeSans9pt7b);
+        }
+        if (_gfx->textWidth(label) > maxW) {
+            _gfx->setFont(&fonts::Font2);
+        }
     }
     drawClippedText(*_gfx, label, x + w / 2, y + h / 2, maxW, middle_center, fg);
 }
@@ -296,12 +309,16 @@ void DashboardUI::drawBadge(int16_t x, int16_t y, int16_t w, int16_t h, const ch
                             uint16_t bg, uint16_t fg) {
     _gfx->fillRoundRect(x, y, w, h, h / 2, bg);
     int16_t maxW = w - 12;
-    _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    if (_gfx->textWidth(label) > maxW) {
-        _gfx->setFont(&fonts::FreeSans9pt7b);
-    }
-    if (_gfx->textWidth(label) > maxW) {
-        _gfx->setFont(&fonts::Font2);
+    if (hasUtf8NonAscii(label)) {
+        _gfx->setFont(&fonts::efontCN_16);
+    } else {
+        _gfx->setFont(&fonts::FreeSansBold9pt7b);
+        if (_gfx->textWidth(label) > maxW) {
+            _gfx->setFont(&fonts::FreeSans9pt7b);
+        }
+        if (_gfx->textWidth(label) > maxW) {
+            _gfx->setFont(&fonts::Font2);
+        }
     }
     drawClippedText(*_gfx, label, x + w / 2, y + h / 2, maxW, middle_center, fg);
 }
@@ -333,14 +350,18 @@ void DashboardUI::drawHeader(int8_t navHighlight) {
     }
 
     // Microphone ("Okay Nabu" / Push-to-Talk) button
-    uint16_t micBg = (_voiceHdrState == 2) ? COL_OK : ((navHighlight == 4) ? COL_CYAN : COL_BG);
-    uint16_t micFg = (_voiceHdrState == 2) ? TFT_BLACK
-                   : ((_voiceHdrState == 1) ? COL_OK
-                   : ((_voiceHdrState == 3) ? COL_WARN : COL_TEXT_MUTED));
-    uint16_t micBorder = (_voiceHdrState == 1 || _voiceHdrState == 2) ? COL_OK : COL_BORDER_OFF;
-    _headerSpr.fillRoundRect(MIC_X, NAV_Y, MIC_W, NAV_H, 10, micBg);
-    _headerSpr.drawRoundRect(MIC_X, NAV_Y, MIC_W, NAV_H, 10, micBorder);
-    drawMicIcon(_headerSpr, MIC_X + MIC_W / 2, NAV_Y + NAV_H / 2, micFg, _voiceHdrState == 0);
+#if 1
+    if (DisplayHardware::HAS_AUDIO) {
+        uint16_t micBg = (_voiceHdrState == 2) ? COL_OK : ((navHighlight == 4) ? COL_CYAN : COL_BG);
+        uint16_t micFg = (_voiceHdrState == 2) ? TFT_BLACK
+                       : ((_voiceHdrState == 1) ? COL_OK
+                       : ((_voiceHdrState == 3) ? COL_WARN : COL_TEXT_MUTED));
+        uint16_t micBorder = (_voiceHdrState == 1 || _voiceHdrState == 2) ? COL_OK : COL_BORDER_OFF;
+        _headerSpr.fillRoundRect(MIC_X, NAV_Y, MIC_W, NAV_H, 10, micBg);
+        _headerSpr.drawRoundRect(MIC_X, NAV_Y, MIC_W, NAV_H, 10, micBorder);
+        drawMicIcon(_headerSpr, MIC_X + MIC_W / 2, NAV_Y + NAV_H / 2, micFg, _voiceHdrState == 0);
+    }
+#endif
 
     // Settings gear button
     uint16_t setBg = (navHighlight == 3) ? COL_CYAN : COL_BG;
@@ -392,19 +413,22 @@ void DashboardUI::drawSettingsHeader(const char *title, const char *rightBtn) {
     // Back button
     _headerSpr.fillRoundRect(14, 10, 120, 44, 10, COL_BORDER_OFF);
     _headerSpr.drawRoundRect(14, 10, 120, 44, 10, COL_TEXT_MUTED);
-    _headerSpr.setFont(&fonts::FreeSansBold12pt7b);
+    _headerSpr.setFont(_lang == UiLang::ZH_CN ? (const lgfx::IFont *)&fonts::efontCN_16
+                                              : (const lgfx::IFont *)&fonts::FreeSansBold12pt7b);
     _headerSpr.setTextDatum(middle_center);
     _headerSpr.setTextColor(COL_TEXT_MAIN);
-    _headerSpr.drawString("< Back", 74, 32);
+    _headerSpr.drawString(tr(_lang, "< Back", "< 返回"), 74, 32);
 
     // Centered Title (clipped between Back and right button/clock)
-    _headerSpr.setFont(&fonts::FreeSansBold12pt7b);
+    _headerSpr.setFont(hasUtf8NonAscii(title) ? (const lgfx::IFont *)&fonts::efontCN_16
+                                              : (const lgfx::IFont *)&fonts::FreeSansBold12pt7b);
     drawClippedText(_headerSpr, title, SCREEN_W / 2, 32, 480, middle_center, COL_CYAN);
 
     if (rightBtn && *rightBtn) {
         _headerSpr.fillRoundRect(SCREEN_W - 134, 10, 120, 44, 10, COL_BORDER_OFF);
         _headerSpr.drawRoundRect(SCREEN_W - 134, 10, 120, 44, 10, COL_CYAN);
-        _headerSpr.setFont(&fonts::FreeSansBold9pt7b);
+        _headerSpr.setFont(hasUtf8NonAscii(rightBtn) ? (const lgfx::IFont *)&fonts::efontCN_16
+                                                     : (const lgfx::IFont *)&fonts::FreeSansBold9pt7b);
         _headerSpr.setTextDatum(middle_center);
         _headerSpr.setTextColor(COL_CYAN);
         _headerSpr.drawString(rightBtn, SCREEN_W - 74, 32);
@@ -556,6 +580,8 @@ void DashboardUI::drawToast() {
         rightW = min((int16_t)280, (int16_t)_toastSpr.textWidth(_toastRight)) + 20;
     }
     int16_t maxLeftW = SCREEN_W - 36 - rightW;
+    _toastSpr.setFont(hasUtf8NonAscii(_toastText) ? (const lgfx::IFont *)&fonts::efontCN_16
+                                                 : (const lgfx::IFont *)&fonts::FreeSans9pt7b);
     drawClippedText(_toastSpr, _toastText, 18, TOAST_H / 2 + 1, maxLeftW, middle_left, _toastColor);
 
     _toastSpr.pushSprite(_gfx, 0, TOAST_Y);
@@ -628,7 +654,7 @@ static String formatSleepShort(uint16_t sec, bool turnOff) {
 void DashboardUI::drawSettingsMenu(const SettingsViewData &d) {
     if (!_gfx) return;
     _view = ScreenView::SETTINGS_MENU;
-    drawSettingsHeader("Settings", "ALARM ONLY");
+    drawSettingsHeader(tr(_lang, "Settings", "设置"), tr(_lang, "ALARM ONLY", "仅闹钟"));
     _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
 
     const int16_t cardW = 370;
@@ -1026,49 +1052,67 @@ void DashboardUI::redrawDeviceBrightnessOnly(uint8_t brightnessPct) {
 void DashboardUI::drawSettingsDevice(const SettingsViewData &d) {
     if (!_gfx) return;
     _view = ScreenView::SETTINGS_DEVICE;
-    drawSettingsHeader("Device Settings");
+    drawSettingsHeader(tr(_lang, "Device Settings", "设备设置"), tr(_lang, "中文", "EN"));
     _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
 
     // Top Card: Display Brightness (x=20..780, y=72..164, h=92)
     _gfx->fillRoundRect(20, 72, 760, 92, 12, COL_CARD_OFF);
     _gfx->drawRoundRect(20, 72, 760, 92, 12, COL_BORDER_OFF);
-    _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    drawClippedText(*_gfx, "Display Brightness (drag slider or tap - / +)", 38, 89, 680, middle_left, COL_WARN);
+    _gfx->setFont(_lang == UiLang::ZH_CN ? (const lgfx::IFont *)&fonts::efontCN_16
+                                         : (const lgfx::IFont *)&fonts::FreeSansBold12pt7b);
+    drawClippedText(*_gfx, tr(_lang, "Display Brightness (drag slider or tap - / +)", "屏幕亮度 (拖动滑块或点击 - / +)"),
+                    38, 89, 680, middle_left, COL_WARN);
     redrawDeviceBrightnessOnly(d.brightness);
     drawButton(646, 104, 54, 48, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
     drawButton(710, 104, 54, 48, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
 
-    // Middle Card: "Okay Nabu" Voice Assistant (x=20..780, y=172..232, h=60)
+    // Middle Card: "Okay Nabu" Voice Assistant (shown only on boards with HAS_AUDIO == true)
+    // On audio-less boards (e.g. Waveshare 7B), show clean Quick Language & Bedroom Alarm controls!
     _gfx->fillRoundRect(20, 172, 760, 60, 12, COL_CARD_OFF);
-    _gfx->drawRoundRect(20, 172, 760, 60, 12, d.voiceEnabled ? COL_OK : COL_BORDER_OFF);
-    drawMicIcon(*_gfx, 42, 202, d.voiceEnabled ? COL_OK : COL_TEXT_MUTED, !d.voiceEnabled);
-    _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    const char *vLbl = !d.voiceMicSignalOk ? "Nabu (Check S1/S0!)" : "Okay Nabu Voice";
-    drawClippedText(*_gfx, vLbl, 62, 202, 178, middle_left, !d.voiceMicSignalOk ? COL_WARN : COL_OK);
+    if (DisplayHardware::HAS_AUDIO) {
+        _gfx->drawRoundRect(20, 172, 760, 60, 12, d.voiceEnabled ? COL_OK : COL_BORDER_OFF);
+        drawMicIcon(*_gfx, 42, 202, d.voiceEnabled ? COL_OK : COL_TEXT_MUTED, !d.voiceEnabled);
+        _gfx->setFont(&fonts::FreeSansBold9pt7b);
+        const char *vLbl = !d.voiceMicSignalOk ? "Nabu (Check S1/S0!)" : "Okay Nabu Voice";
+        drawClippedText(*_gfx, vLbl, 62, 202, 178, middle_left, !d.voiceMicSignalOk ? COL_WARN : COL_OK);
 
-    drawButton(246, 182, 146, 40,
-               d.voiceEnabled ? "Wake: ON" : "Wake: OFF",
-               d.voiceEnabled ? COL_OK : COL_BORDER_OFF,
-               d.voiceEnabled ? TFT_BLACK : COL_TEXT_MUTED,
-               d.voiceEnabled ? COL_OK : COL_BORDER_OFF);
+        drawButton(246, 182, 146, 40,
+                   d.voiceEnabled ? "Wake: ON" : "Wake: OFF",
+                   d.voiceEnabled ? COL_OK : COL_BORDER_OFF,
+                   d.voiceEnabled ? TFT_BLACK : COL_TEXT_MUTED,
+                   d.voiceEnabled ? COL_OK : COL_BORDER_OFF);
 
-    drawButton(402, 182, 134, 40,
-               d.voiceTtsEnabled ? "TTS: ON" : "TTS: OFF",
-               d.voiceTtsEnabled ? 0x12A5 : COL_BG,
-               d.voiceTtsEnabled ? COL_CYAN : COL_TEXT_MUTED,
-               d.voiceTtsEnabled ? COL_CYAN : COL_BORDER_OFF);
+        drawButton(402, 182, 134, 40,
+                   d.voiceTtsEnabled ? "TTS: ON" : "TTS: OFF",
+                   d.voiceTtsEnabled ? 0x12A5 : COL_BG,
+                   d.voiceTtsEnabled ? COL_CYAN : COL_TEXT_MUTED,
+                   d.voiceTtsEnabled ? COL_CYAN : COL_BORDER_OFF);
 
-    char gainLbl[24];
-    snprintf(gainLbl, sizeof(gainLbl), "Gain: %ux", (unsigned)d.voiceMicGain);
-    drawButton(546, 182, 110, 40, gainLbl, COL_BG, COL_TEXT_MAIN, COL_BORDER_OFF);
-    drawButton(666, 182, 100, 40, "Speak", COL_CYAN, TFT_BLACK, COL_CYAN);
+        char gainLbl[24];
+        snprintf(gainLbl, sizeof(gainLbl), "Gain: %ux", (unsigned)d.voiceMicGain);
+        drawButton(546, 182, 110, 40, gainLbl, COL_BG, COL_TEXT_MAIN, COL_BORDER_OFF);
+        drawButton(666, 182, 100, 40, "Speak", COL_CYAN, TFT_BLACK, COL_CYAN);
+    } else {
+        _gfx->drawRoundRect(20, 172, 760, 60, 12, COL_BORDER_OFF);
+        _gfx->setFont(_lang == UiLang::ZH_CN ? (const lgfx::IFont *)&fonts::efontCN_16
+                                             : (const lgfx::IFont *)&fonts::FreeSansBold9pt7b);
+        drawClippedText(*_gfx, tr(_lang, "Quick Options (No Onboard Audio)", "快捷选项 (无板载音频)"),
+                        38, 202, 300, middle_left, COL_TEXT_MUTED);
+        drawButton(362, 182, 190, 40,
+                   tr(_lang, "Language: English", "语言: 简体中文"),
+                   COL_BG, COL_CYAN, COL_CYAN);
+        drawButton(564, 182, 200, 40,
+                   tr(_lang, "Alarm Clock Setup", "闹钟与夜间设置"),
+                   COL_BG, COL_OK, COL_OK);
+    }
 
     // Bottom-Left Card: Screen Sleep & Power (x=20..392, y=240..434, h=194)
     _gfx->fillRoundRect(20, 240, 372, 194, 14, COL_CARD_OFF);
     _gfx->drawRoundRect(20, 240, 372, 194, 14, COL_BORDER_OFF);
 
-    _gfx->setFont(&fonts::FreeSansBold12pt7b);
-    drawClippedText(*_gfx, "Screen Sleep", 36, 262, 180, middle_left, COL_CYAN);
+    _gfx->setFont(_lang == UiLang::ZH_CN ? (const lgfx::IFont *)&fonts::efontCN_16
+                                         : (const lgfx::IFont *)&fonts::FreeSansBold12pt7b);
+    drawClippedText(*_gfx, tr(_lang, "Screen Sleep", "屏幕休眠"), 36, 262, 180, middle_left, COL_CYAN);
     char slpBadge[20];
     if (d.dimTimeoutSec == 0) snprintf(slpBadge, sizeof(slpBadge), "Never");
     else if (d.dimTimeoutSec < 60) snprintf(slpBadge, sizeof(slpBadge), "%us", (unsigned)d.dimTimeoutSec);
@@ -1825,19 +1869,20 @@ void DashboardUI::drawAlarmClock(const AlarmClockViewData &d) {
     _gfx->drawString(almTxt, SCREEN_W / 2, 338);
 
     // Subtle gesture hint in ultra-dim color
-    _gfx->setFont(&fonts::Font0);
+    _gfx->setFont(_lang == UiLang::ZH_CN ? (const lgfx::IFont *)&fonts::efontCN_16
+                                         : (const lgfx::IFont *)&fonts::Font0);
     _gfx->setTextDatum(middle_center);
     _gfx->setTextColor(border);
-    _gfx->drawString("Double-tap or swipe for tiles", SCREEN_W / 2, 386);
+    _gfx->drawString(tr(_lang, "Double-tap or swipe for tiles", "双击或滑动返回主页"), SCREEN_W / 2, 386);
 
     // Ultra-dim bottom bar buttons (pure black fill + faint border, zero glare!)
     char briBtn[24];
     if (d.nightBri == 0) snprintf(briBtn, sizeof(briBtn), "Night: OFF");
     else snprintf(briBtn, sizeof(briBtn), "Night: %u%%", (unsigned)d.nightBri);
 
-    drawButton(28,  408, 210, 50, "Dashboard",   TFT_BLACK, dim, border);
-    drawButton(295, 408, 210, 50, "Alarm Setup", TFT_BLACK, dim, border);
-    drawButton(562, 408, 210, 50, briBtn,        TFT_BLACK, dim, border);
+    drawButton(28,  408, 210, 50, tr(_lang, "Dashboard",   "主页"),     TFT_BLACK, dim, border);
+    drawButton(295, 408, 210, 50, tr(_lang, "Alarm Setup", "闹钟设置"), TFT_BLACK, dim, border);
+    drawButton(562, 408, 210, 50, briBtn,                               TFT_BLACK, dim, border);
 }
 
 void DashboardUI::drawAlarmSetup(const AlarmClockViewData &d) {
@@ -1867,9 +1912,10 @@ void DashboardUI::drawAlarmSetup(const AlarmClockViewData &d) {
     _gfx->drawRoundRect(22, 78, 384, 346, 14, d.alarmEnabled ? COL_OK : COL_BORDER_OFF);
 
     _gfx->setTextDatum(middle_center);
-    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setFont(_lang == UiLang::ZH_CN ? (const lgfx::IFont *)&fonts::efontCN_16
+                                         : (const lgfx::IFont *)&fonts::FreeSansBold9pt7b);
     _gfx->setTextColor(COL_TEXT_MUTED);
-    _gfx->drawString("ALARM TIME", 214, 102);
+    _gfx->drawString(tr(_lang, "ALARM TIME", "闹钟时间"), 214, 102);
 
     char hh[6], mm[6];
     snprintf(hh, sizeof(hh), "%02u", (unsigned)d.alarmHour);
@@ -1889,13 +1935,13 @@ void DashboardUI::drawAlarmSetup(const AlarmClockViewData &d) {
 
     // Big Arm ON/OFF & Repeat buttons
     drawButton(46,  280, 336, 56,
-               d.alarmEnabled ? "ALARM: ON" : "ALARM: OFF",
+               d.alarmEnabled ? tr(_lang, "ALARM: ON", "闹钟: 开启") : tr(_lang, "ALARM: OFF", "闹钟: 关闭"),
                d.alarmEnabled ? COL_OK : COL_BORDER_OFF,
                d.alarmEnabled ? TFT_BLACK : COL_TEXT_MAIN,
                d.alarmEnabled ? COL_OK : COL_TEXT_MUTED, true);
 
-    char repLbl[28];
-    snprintf(repLbl, sizeof(repLbl), "Repeat: %s", alarmRepeatLabel(d.repeatMode));
+    char repLbl[40];
+    snprintf(repLbl, sizeof(repLbl), "%s: %s", tr(_lang, "Repeat", "重复"), alarmRepeatLabel(d.repeatMode));
     drawButton(46, 352, 336, 52, repLbl, COL_BG, COL_CYAN, COL_BORDER_OFF);
 
     // Right Card: Bedroom True-Dark Options (x=422..778, y=78..424)
@@ -1905,13 +1951,15 @@ void DashboardUI::drawAlarmSetup(const AlarmClockViewData &d) {
     _gfx->drawRoundRect(422, 78, 356, 346, 14, COL_BORDER_OFF);
 
     _gfx->setTextDatum(middle_left);
-    _gfx->setFont(&fonts::FreeSansBold12pt7b);
+    _gfx->setFont(_lang == UiLang::ZH_CN ? (const lgfx::IFont *)&fonts::efontCN_16
+                                         : (const lgfx::IFont *)&fonts::FreeSansBold12pt7b);
     _gfx->setTextColor(COL_WARN);
-    _gfx->drawString("Bedroom Night Mode", 442, 106);
+    _gfx->drawString(tr(_lang, "Bedroom Night Mode", "卧室夜间模式"), 442, 106);
 
     // Alarm Only (Screen 1) toggle
     drawButton(442, 134, 316, 52,
-               d.alarmHomeEnabled ? "Alarm Only (Screen 1): ON" : "Alarm Only (Screen 1): OFF",
+               d.alarmHomeEnabled ? tr(_lang, "Alarm Only (Screen 1): ON", "仅闹钟模式: 开启")
+                                  : tr(_lang, "Alarm Only (Screen 1): OFF", "仅闹钟模式: 关闭"),
                d.alarmHomeEnabled ? 0x12A5 : COL_BG,
                d.alarmHomeEnabled ? COL_OK : COL_TEXT_MUTED,
                d.alarmHomeEnabled ? COL_OK : COL_BORDER_OFF);
@@ -1924,17 +1972,18 @@ void DashboardUI::drawAlarmSetup(const AlarmClockViewData &d) {
     drawButton(442, 202, 316, 52, colLbl, TFT_BLACK, pFg, pFg);
 
     // Night Brightness (1%..25%) — clear old label rect so width shrinks cleanly
-    char briLbl[28];
-    snprintf(briLbl, sizeof(briLbl), "Night Glow: %u%%", (unsigned)d.nightBri);
+    char briLbl[32];
+    snprintf(briLbl, sizeof(briLbl), "%s: %u%%", tr(_lang, "Night Glow", "夜间亮度"), (unsigned)d.nightBri);
     _gfx->fillRect(436, 274, 174, 40, 0x0841);
-    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setFont(_lang == UiLang::ZH_CN ? (const lgfx::IFont *)&fonts::efontCN_16
+                                         : (const lgfx::IFont *)&fonts::FreeSansBold9pt7b);
     drawClippedText(*_gfx, briLbl, 442, 294, 166, middle_left, COL_TEXT_MAIN);
     drawButton(614, 270, 68, 48, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
     drawButton(690, 270, 68, 48, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
 
     // Test Ring & Done buttons
-    drawButton(442, 352, 152, 52, "Test Ring", COL_WARN, TFT_BLACK, COL_WARN);
-    drawButton(606, 352, 152, 52, "Night Clock", COL_CYAN, TFT_BLACK, COL_CYAN);
+    drawButton(442, 352, 152, 52, tr(_lang, "Test Ring", "测试闹铃"), COL_WARN, TFT_BLACK, COL_WARN);
+    drawButton(606, 352, 152, 52, tr(_lang, "Night Clock", "夜间时钟"), COL_CYAN, TFT_BLACK, COL_CYAN);
 
     if (entering) {
         drawToast();
@@ -1943,10 +1992,11 @@ void DashboardUI::drawAlarmSetup(const AlarmClockViewData &d) {
 
 void DashboardUI::redrawAlarmNightBriOnly(uint8_t nightBri) {
     if (!_gfx || _view != ScreenView::ALARM_SETUP) return;
-    char briLbl[28];
-    snprintf(briLbl, sizeof(briLbl), "Night Glow: %u%%", (unsigned)nightBri);
+    char briLbl[32];
+    snprintf(briLbl, sizeof(briLbl), "%s: %u%%", tr(_lang, "Night Glow", "夜间亮度"), (unsigned)nightBri);
     _gfx->fillRect(436, 274, 174, 40, 0x0841);
-    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    _gfx->setFont(_lang == UiLang::ZH_CN ? (const lgfx::IFont *)&fonts::efontCN_16
+                                         : (const lgfx::IFont *)&fonts::FreeSansBold9pt7b);
     drawClippedText(*_gfx, briLbl, 442, 294, 166, middle_left, COL_TEXT_MAIN);
 }
 
@@ -2325,6 +2375,11 @@ HitResult DashboardUI::hitTest(int16_t x, int16_t y) const {
             return r;
         }
         if (_view == ScreenView::SETTINGS_DEVICE) {
+            if (inRect(x, y, SCREEN_W - 142, 0, 142, BAR_H + 8)) { r.area = HitArea::DEV_LANG_TOGGLE; return r; }
+            if (!DisplayHardware::HAS_AUDIO) {
+                if (inRect(x, y, 362, 178, 190, 48)) { r.area = HitArea::DEV_LANG_TOGGLE; return r; }
+                if (inRect(x, y, 564, 178, 200, 48)) { r.area = HitArea::ALM_OPEN_SETUP; return r; }
+            }
             if (inRect(x, y, 30,  98, 610, 62)) {
                 r.area = HitArea::DEV_BRI_SLIDER;
                 r.sliderFrac = constrain((float)(x - 38) / 594.0f, 0.0f, 1.0f);
@@ -2334,10 +2389,12 @@ HitResult DashboardUI::hitTest(int16_t x, int16_t y) const {
             if (inRect(x, y, 706, 100, 62,  56)) { r.area = HitArea::DEV_BRI_INC; return r; }
 
             // Voice ("Okay Nabu") controls row (y=176..228)
-            if (inRect(x, y, 242, 176, 154, 50)) { r.area = HitArea::DEV_VOICE_TOGGLE; return r; }
-            if (inRect(x, y, 398, 176, 142, 50)) { r.area = HitArea::DEV_VOICE_TTS; return r; }
-            if (inRect(x, y, 542, 176, 118, 50)) { r.area = HitArea::DEV_VOICE_GAIN; return r; }
-            if (inRect(x, y, 662, 176, 110, 50)) { r.area = HitArea::DEV_VOICE_TEST; return r; }
+            if (DisplayHardware::HAS_AUDIO) {
+                if (inRect(x, y, 242, 176, 154, 50)) { r.area = HitArea::DEV_VOICE_TOGGLE; return r; }
+                if (inRect(x, y, 398, 176, 142, 50)) { r.area = HitArea::DEV_VOICE_TTS; return r; }
+                if (inRect(x, y, 542, 176, 118, 50)) { r.area = HitArea::DEV_VOICE_GAIN; return r; }
+                if (inRect(x, y, 662, 176, 110, 50)) { r.area = HitArea::DEV_VOICE_TEST; return r; }
+            }
 
             // Screen Sleep card (y=240..434)
             if (inRect(x, y, 238, 282, 68,  44)) { r.area = HitArea::DEV_SLEEP_DEC; return r; }
@@ -2401,7 +2458,7 @@ HitResult DashboardUI::hitTest(int16_t x, int16_t y) const {
             r.area = HitArea::OPEN_CLOCK;
             return r;
         }
-        if (x >= MIC_X - 4 && x <= MIC_X + MIC_W + 4) {
+        if (DisplayHardware::HAS_AUDIO && x >= MIC_X - 4 && x <= MIC_X + MIC_W + 4) {
             r.area = HitArea::VOICE_MIC;
             return r;
         }

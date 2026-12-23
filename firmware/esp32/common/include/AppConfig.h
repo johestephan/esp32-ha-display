@@ -34,6 +34,7 @@ struct AppConfig {
     String haToken;
     String tzPosix = "CET-1CEST,M3.5.0,M10.5.0/3";
     uint8_t brightness = 85;
+    uint8_t uiLang = 0;              // UI language: 0 = English, 1 = Simplified Chinese (简体中文)
     uint16_t dimTimeoutSec = 0;      // Screen sleep/dim timeout in seconds (0 = never)
     bool sleepTurnOff = false;       // false = dim to 10%, true = backlight OFF (0%)
     bool dndEnabled = false;         // Manual Do Not Disturb toggle

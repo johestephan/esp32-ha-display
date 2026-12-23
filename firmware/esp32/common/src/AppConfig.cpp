@@ -91,6 +91,7 @@ bool ConfigStore::load(AppConfig &cfg) {
     cfg.haToken       = doc["ha_token"]  | "";
     cfg.tzPosix       = doc["tz_posix"]  | "CET-1CEST,M3.5.0,M10.5.0/3";
     cfg.brightness      = doc["brightness"] | 85;
+    cfg.uiLang          = doc["ui_lang"] | 0;
     cfg.dimTimeoutSec   = doc["dim_timeout"] | 0;
     cfg.sleepTurnOff    = doc["sleep_off"] | false;
     cfg.dndEnabled      = doc["dnd_enabled"] | false;
@@ -159,6 +160,7 @@ bool ConfigStore::save(const AppConfig &cfg) {
     doc["ha_token"]    = cfg.haToken;
     doc["tz_posix"]    = cfg.tzPosix;
     doc["brightness"]       = cfg.brightness;
+    doc["ui_lang"]          = cfg.uiLang;
     doc["dim_timeout"]      = cfg.dimTimeoutSec;
     doc["sleep_off"]        = cfg.sleepTurnOff;
     doc["dnd_enabled"]      = cfg.dndEnabled;

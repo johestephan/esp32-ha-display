@@ -1336,6 +1336,16 @@ static void handleTouch(int16_t x, int16_t y) {
             voice.triggerPushToTalk();
             break;
 
+        case HitArea::DEV_LANG_TOGGLE: {
+            cfg.uiLang = (cfg.uiLang == 1) ? 0 : 1;
+            ConfigStore::save(cfg);
+            ui.setLanguage(uiLangFromCode(cfg.uiLang));
+            ui.drawSettingsDevice(buildSettingsData());
+            ui.setToast(cfg.uiLang == 1 ? "已切换为简体中文" : "Language: English",
+                        DashboardUI::COL_OK, getWebUrl().c_str());
+            break;
+        }
+
         // --- Subsetting 1: Set Wi-Fi ---
         case HitArea::WIFI_EDIT_SSID:
             kbTarget = KbTarget::WIFI_SSID;
@@ -1920,6 +1930,7 @@ void setup() {
     hw.begin();
     hw.setBrightness(cfg.brightness);
 
+    ui.setLanguage(uiLangFromCode(cfg.uiLang));
     ui.begin(&hw.gfx);
     hw.present(true);
     lastActivityMs = millis();
@@ -2025,6 +2036,7 @@ void setup() {
     wcb.onDeviceSaved = []() {
         screenDimmed = false;
         lastActivityMs = millis();
+        ui.setLanguage(uiLangFromCode(cfg.uiLang));
         hw.setBrightness(effectiveActiveBrightness());
         voice.applyConfig(cfg, isDndActiveNow());
         configTzTime(cfg.tzPosix.c_str(), "pool.ntp.org", "time.nist.gov");

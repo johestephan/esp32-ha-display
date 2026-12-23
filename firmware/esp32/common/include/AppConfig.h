@@ -7,6 +7,12 @@
 #ifndef FW_VERSION
 #define FW_VERSION "1.3.2"
 #endif
+#ifndef DEFAULT_OTA_BIN_NAME
+#define DEFAULT_OTA_BIN_NAME "crowpanel_advance_7.bin"
+#endif
+#ifndef DEFAULT_NODE_NAME
+#define DEFAULT_NODE_NAME "CrowPanel-7"
+#endif
 
 struct TileConfig {
     String entityId;
@@ -55,12 +61,12 @@ struct AppConfig {
     // Web UI Security & OTA Firmware Update settings
     String webUser = "admin";        // HTTP Basic Auth username (default: admin)
     String webPass = "admin";        // HTTP Basic Auth password (default: admin, changeable)
-    String otaUrl = "https://github.com/johestephan/esp32-ha-display/releases/latest/download/crowpanel_advance_7.bin";
+    String otaUrl = "https://github.com/johestephan/esp32-ha-display/releases/latest/download/" DEFAULT_OTA_BIN_NAME;
     String otaTriggerEntity = "input_button.ha_display_ota"; // Optional HA button entity to trigger OTA
 
     // UniversalMesh sensor node settings (enabled by default)
     bool umEnabled = true;
-    String umNodeName = "CrowPanel-7";
+    String umNodeName = DEFAULT_NODE_NAME;
     uint8_t umChannel = 1;           // Fallback RF Wi-Fi/ESP-NOW channel (1..13)
     uint16_t umTelemetrySec = 60;    // Periodic sensor report interval (10..3600s)
     String umMeshChannel = "1";      // UniversalMesh channel ("1"=Public or custom encrypted name)

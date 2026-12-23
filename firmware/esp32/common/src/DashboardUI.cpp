@@ -6,16 +6,17 @@ bool DashboardUI::begin(LGFX_Display *gfx) {
     _gfx = gfx;
     if (!_gfx) return false;
 
+    auto depth = _gfx->getColorDepth();
     _headerSpr.setPsram(true);
-    _headerSpr.setColorDepth(16);
+    _headerSpr.setColorDepth(depth);
     _headerSpr.createSprite(SCREEN_W, BAR_H);
 
     _tileSpr.setPsram(true);
-    _tileSpr.setColorDepth(16);
+    _tileSpr.setColorDepth(depth);
     _tileSpr.createSprite(TILE_W, TILE_H);
 
     _toastSpr.setPsram(true);
-    _toastSpr.setColorDepth(16);
+    _toastSpr.setColorDepth(depth);
     _toastSpr.createSprite(SCREEN_W, TOAST_H);
 
     _gfx->fillScreen(COL_BG);
@@ -61,7 +62,7 @@ void DashboardUI::setHeader(uint8_t haStatus, const char *title, const char *pag
     if (_view == ScreenView::DASHBOARD || _view == ScreenView::SETUP) {
         drawHeader(0);
     } else if (_view == ScreenView::SETTINGS_MENU) {
-        drawSettingsHeader("Settings");
+        drawSettingsHeader("Settings", "ALARM ONLY");
     } else if (_view == ScreenView::SETTINGS_WIFI) {
         drawSettingsHeader("Set Wi-Fi");
     } else if (_view == ScreenView::SETTINGS_HA) {
@@ -627,7 +628,7 @@ static String formatSleepShort(uint16_t sec, bool turnOff) {
 void DashboardUI::drawSettingsMenu(const SettingsViewData &d) {
     if (!_gfx) return;
     _view = ScreenView::SETTINGS_MENU;
-    drawSettingsHeader("Settings");
+    drawSettingsHeader("Settings", "ALARM ONLY");
     _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, COL_BG);
 
     const int16_t cardW = 370;
@@ -1761,13 +1762,20 @@ static const char *alarmColorLabel(uint8_t c) {
 
 void DashboardUI::drawAlarmClock(const AlarmClockViewData &d) {
     if (!_gfx) return;
+    bool entering = (_view != ScreenView::ALARM_CLOCK);
     _view = ScreenView::ALARM_CLOCK;
 
     uint16_t fg, dim, border;
     alarmNightPalette(d.colorMode, fg, dim, border);
 
-    // 100% True Black background for pitch-dark bedrooms
-    _gfx->fillScreen(TFT_BLACK);
+    // Clear full screen only when entering to avoid full-frame flash on ticks/toggles
+    if (entering) {
+        _gfx->fillScreen(TFT_BLACK);
+    } else {
+        _gfx->fillRect(SCREEN_W - 110, 6, 102, 32, TFT_BLACK);
+        _gfx->fillRect(40, 88, SCREEN_W - 80, 152, TFT_BLACK);
+        _gfx->fillRect(60, 248, SCREEN_W - 120, 48, TFT_BLACK);
+    }
 
     // Tiny subtle top-right status dot (Wi-Fi / DnD) in dim palette
     if (!d.wifiConnected) {
@@ -1816,6 +1824,12 @@ void DashboardUI::drawAlarmClock(const AlarmClockViewData &d) {
     _gfx->setTextColor((d.alarmEnabled || d.snoozeActive) ? fg : dim);
     _gfx->drawString(almTxt, SCREEN_W / 2, 338);
 
+    // Subtle gesture hint in ultra-dim color
+    _gfx->setFont(&fonts::Font0);
+    _gfx->setTextDatum(middle_center);
+    _gfx->setTextColor(border);
+    _gfx->drawString("Double-tap or swipe for tiles", SCREEN_W / 2, 386);
+
     // Ultra-dim bottom bar buttons (pure black fill + faint border, zero glare!)
     char briBtn[24];
     if (d.nightBri == 0) snprintf(briBtn, sizeof(briBtn), "Night: OFF");
@@ -1828,13 +1842,28 @@ void DashboardUI::drawAlarmClock(const AlarmClockViewData &d) {
 
 void DashboardUI::drawAlarmSetup(const AlarmClockViewData &d) {
     if (!_gfx) return;
+    bool entering = (_view != ScreenView::ALARM_SETUP);
     _view = ScreenView::ALARM_SETUP;
 
-    drawSettingsHeader("Alarm Clock Setup", d.alarmEnabled ? "ARMED" : "OFF");
-    _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, TFT_BLACK);
+    if (entering) {
+        drawSettingsHeader("Alarm Clock Setup", d.alarmEnabled ? "ARMED" : "OFF");
+        _gfx->fillRect(0, BAR_H, SCREEN_W, TOAST_Y - BAR_H, TFT_BLACK);
+    } else {
+        // Update only the top-right status badge without wiping the whole screen!
+        _gfx->fillRoundRect(SCREEN_W - 134, 10, 120, 44, 10, COL_BORDER_OFF);
+        _gfx->drawRoundRect(SCREEN_W - 134, 10, 120, 44, 10, d.alarmEnabled ? COL_OK : COL_CYAN);
+        _gfx->setFont(&fonts::FreeSansBold9pt7b);
+        _gfx->setTextDatum(middle_center);
+        _gfx->setTextColor(d.alarmEnabled ? COL_OK : COL_CYAN);
+        _gfx->drawString(d.alarmEnabled ? "ARMED" : "OFF", SCREEN_W - 74, 32);
+    }
 
     // Left Card: Alarm Time & Arm Toggle (x=22..406, y=78..424)
-    _gfx->fillRoundRect(22, 78, 384, 346, 14, 0x0841);
+    if (entering) {
+        _gfx->fillRoundRect(22, 78, 384, 346, 14, 0x0841);
+    } else {
+        _gfx->fillRect(42, 126, 344, 80, 0x0841); // Clear old HH:MM digits cleanly in place
+    }
     _gfx->drawRoundRect(22, 78, 384, 346, 14, d.alarmEnabled ? COL_OK : COL_BORDER_OFF);
 
     _gfx->setTextDatum(middle_center);
@@ -1870,7 +1899,9 @@ void DashboardUI::drawAlarmSetup(const AlarmClockViewData &d) {
     drawButton(46, 352, 336, 52, repLbl, COL_BG, COL_CYAN, COL_BORDER_OFF);
 
     // Right Card: Bedroom True-Dark Options (x=422..778, y=78..424)
-    _gfx->fillRoundRect(422, 78, 356, 346, 14, 0x0841);
+    if (entering) {
+        _gfx->fillRoundRect(422, 78, 356, 346, 14, 0x0841);
+    }
     _gfx->drawRoundRect(422, 78, 356, 346, 14, COL_BORDER_OFF);
 
     _gfx->setTextDatum(middle_left);
@@ -1878,9 +1909,9 @@ void DashboardUI::drawAlarmSetup(const AlarmClockViewData &d) {
     _gfx->setTextColor(COL_WARN);
     _gfx->drawString("Bedroom Night Mode", 442, 106);
 
-    // First Screen toggle
+    // Alarm Only (Screen 1) toggle
     drawButton(442, 134, 316, 52,
-               d.alarmHomeEnabled ? "First Screen: ALARM CLOCK" : "First Screen: DASHBOARD",
+               d.alarmHomeEnabled ? "Alarm Only (Screen 1): ON" : "Alarm Only (Screen 1): OFF",
                d.alarmHomeEnabled ? 0x12A5 : COL_BG,
                d.alarmHomeEnabled ? COL_OK : COL_TEXT_MUTED,
                d.alarmHomeEnabled ? COL_OK : COL_BORDER_OFF);
@@ -1892,11 +1923,12 @@ void DashboardUI::drawAlarmSetup(const AlarmClockViewData &d) {
     alarmNightPalette(d.colorMode, pFg, pDim, pBrd);
     drawButton(442, 202, 316, 52, colLbl, TFT_BLACK, pFg, pFg);
 
-    // Night Brightness (1%..25%)
+    // Night Brightness (1%..25%) — clear old label rect so width shrinks cleanly
     char briLbl[28];
     snprintf(briLbl, sizeof(briLbl), "Night Glow: %u%%", (unsigned)d.nightBri);
+    _gfx->fillRect(436, 274, 174, 40, 0x0841);
     _gfx->setFont(&fonts::FreeSansBold9pt7b);
-    drawClippedText(*_gfx, briLbl, 442, 294, 160, middle_left, COL_TEXT_MAIN);
+    drawClippedText(*_gfx, briLbl, 442, 294, 166, middle_left, COL_TEXT_MAIN);
     drawButton(614, 270, 68, 48, "-", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
     drawButton(690, 270, 68, 48, "+", COL_BORDER_OFF, COL_TEXT_MAIN, COL_TEXT_MUTED, true);
 
@@ -1904,7 +1936,18 @@ void DashboardUI::drawAlarmSetup(const AlarmClockViewData &d) {
     drawButton(442, 352, 152, 52, "Test Ring", COL_WARN, TFT_BLACK, COL_WARN);
     drawButton(606, 352, 152, 52, "Night Clock", COL_CYAN, TFT_BLACK, COL_CYAN);
 
-    drawToast();
+    if (entering) {
+        drawToast();
+    }
+}
+
+void DashboardUI::redrawAlarmNightBriOnly(uint8_t nightBri) {
+    if (!_gfx || _view != ScreenView::ALARM_SETUP) return;
+    char briLbl[28];
+    snprintf(briLbl, sizeof(briLbl), "Night Glow: %u%%", (unsigned)nightBri);
+    _gfx->fillRect(436, 274, 174, 40, 0x0841);
+    _gfx->setFont(&fonts::FreeSansBold9pt7b);
+    drawClippedText(*_gfx, briLbl, 442, 294, 166, middle_left, COL_TEXT_MAIN);
 }
 
 void DashboardUI::drawAlarmRinging(const AlarmClockViewData &d) {
@@ -2274,6 +2317,7 @@ HitResult DashboardUI::hitTest(int16_t x, int16_t y) const {
             return r;
         }
         if (_view == ScreenView::SETTINGS_MENU) {
+            if (inRect(x, y, SCREEN_W - 142, 0, 142, BAR_H + 8)) { r.area = HitArea::ALM_OPEN_SETUP; return r; }
             if (inRect(x, y, 22,  80,  370, 162)) { r.area = HitArea::MENU_WIFI; return r; }
             if (inRect(x, y, 408, 80,  370, 162)) { r.area = HitArea::MENU_HA; return r; }
             if (inRect(x, y, 22,  258, 370, 162)) { r.area = HitArea::MENU_UM; return r; }

@@ -4,18 +4,22 @@
 
 # esp32-ha-display
 
-Multi-display **Home Assistant touchscreen dashboard** firmware suite—with built-in **[UniversalMesh v2](https://github.com/johestephan/UniversalMesh) sensor node** support on ESP32 targets and a companion bridge for Arduino displays.
+Multi-display **Home Assistant touchscreen dashboard** firmware suite—with built-in **[UniversalMesh v2](https://github.com/johestephan/UniversalMesh) sensor node** support, **True-Dark Bedroom Alarm Clock**, **"Okay Nabu" voice assistant**, and **wireless OTA updates**.
 
 Licensed under the **Apache License 2.0** (see [LICENSE](LICENSE)).
+
+> **One-Click Web Flasher (Chrome / Edge USB):** **https://johestephan.github.io/esp32-ha-display/**  
+> Flash prebuilt **v1.3.2** firmware straight from your browser — no PlatformIO or IDE required!
 
 ---
 
 ## Supported Displays
 
-| Target | Hardware | Resolution | Mode | Build / Location |
+| Target | Hardware | Resolution | Audio | Install / Prebuilt Firmware |
 |---|---|---|---|---|
-| **CrowPanel Advance 7.0"** | Elecrow ESP32-S3-N16R8 (V1.2–V1.5, GT911 touch, STC8H1K28 `0x30` backlight) | 800×480 IPS | Standalone Wi-Fi + HA WebSocket + Web UI + UniversalMesh Sensor Node | `pio run -e crowpanel_advance_7` (`firmware/esp32/displays/crowpanel_advance_7/`) |
-| **Arduino UNO Q + ST7793** | Arduino UNO Q (STM32U585 MCU + Linux host) + 3.6" ST7793 parallel shield | 400×240 TFT | MCU UI + Python Linux HA WebSocket Bridge & Web Configurator | `displays/arduino_unoq_st7793/` |
+| **CrowPanel Advance 7.0"** | Elecrow ESP32-S3-N16R8 (V1.2–V1.5, GT911 touch, STC8H1K28 `0x30` backlight) | 800×480 IPS | PDM Mic + Speaker (`Okay Nabu` + TTS) | [Web Flasher](https://johestephan.github.io/esp32-ha-display/#crowpanel) · [`factory.bin`](docs/firmware/crowpanel_advance_7.factory.bin) · [`OTA .bin`](docs/firmware/crowpanel_advance_7.bin) |
+| **Waveshare ESP32-S3-Touch-LCD-7B** | ESP32-S3-N16R8 (GT911 touch `0x5D`, CH32V003 `0x24` PWM backlight, CAN/RS485/SD) | 1024×600 IPS (1:1 native) | No (HA alarm events) | [Web Flasher](https://johestephan.github.io/esp32-ha-display/#waveshare) · [`factory.bin`](docs/firmware/waveshare_s3_1024x600.factory.bin) · [`OTA .bin`](docs/firmware/waveshare_s3_1024x600.bin) |
+| **Arduino UNO Q + ST7793** | Arduino UNO Q (STM32U585 MCU + Linux host) + 3.6" ST7793 parallel shield | 400×240 TFT | No | Arduino IDE + Python Bridge (`displays/arduino_unoq_st7793/`) |
 
 ---
 
@@ -26,16 +30,19 @@ Licensed under the **Apache License 2.0** (see [LICENSE](LICENSE)).
 ├── platformio.ini                           # Multi-display PlatformIO environments
 ├── partitions/
 │   └── esp32s3_16mb_ota.csv                 # Dual-OTA 16 MB flash layout
+├── docs/                                    # GitHub Pages Web Flasher & prebuilt v1.3.2 binaries
+│   ├── index.html                           #   ESP Web Tools installer (Verdant-Nocturne UI)
+│   ├── manifest-crowpanel-advance-7.json
+│   ├── manifest-waveshare-s3-1024x600.json
+│   └── firmware/                            #   Prebuilt .factory.bin & OTA .bin images
 ├── firmware/
 │   └── esp32/
 │       ├── common/                          # Shared ESP32 core reused by all ESP32 displays
-│       │   ├── include/                     #   AppConfig, DashboardUI, HAClient, UniversalMeshNode, WebConfigServer
+│       │   ├── include/                     #   AppConfig, DashboardUI, HAClient, OtaManager, VoiceAssistant, UniversalMeshNode, WebConfigServer
 │       │   └── src/
 │       └── displays/                        # Per-board display/touch/backlight drivers
-│           └── crowpanel_advance_7/
-│               ├── DisplayHardware.h
-│               ├── DisplayHardware.cpp
-│               └── README.md
+│           ├── crowpanel_advance_7/
+│           └── waveshare_s3_1024x600/
 └── displays/
     └── arduino_unoq_st7793/                 # Arduino UNO Q + ST7793 400x240 display
         ├── arduino/TFT_LCD/                 #   Arduino sketch & ST7793/resistive touch drivers
@@ -70,16 +77,16 @@ Licensed under the **Apache License 2.0** (see [LICENSE](LICENSE)).
 
 ---
 
-## Quick Start (ESP32 / CrowPanel Advance 7.0")
+## Quick Start (Build from Source)
 
 ```bash
-# Build
-pio run -e crowpanel_advance_7
-
-# Flash over USB
+# CrowPanel Advance 7.0" (800x480 IPS, Mic + Speaker)
 pio run -e crowpanel_advance_7 -t upload
 
-# Serial monitor (115200 baud, interactive CLI: STATUS, WIFI, HA, MESH, BRI, REBOOT)
+# Waveshare ESP32-S3-Touch-LCD-7B (1024x600 IPS — switch board to UART mode first)
+pio run -e waveshare_s3_1024x600 -t upload
+
+# Serial monitor (115200 baud, interactive CLI: STATUS, VOICE, OTA, WIFI, HA, MESH, BRI, REBOOT)
 pio device monitor -b 115200
 ```
 

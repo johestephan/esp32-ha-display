@@ -404,6 +404,7 @@ public:
     // True Dark Bedroom Alarm Clock, On-Screen Setup & Ringing views
     void drawAlarmClock(const AlarmClockViewData &data);
     void drawAlarmSetup(const AlarmClockViewData &data);
+    void redrawAlarmNightBriOnly(uint8_t nightBri);
     void drawAlarmRinging(const AlarmClockViewData &data);
 
     // On-screen touch keyboard

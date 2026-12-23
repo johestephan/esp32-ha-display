@@ -112,10 +112,10 @@ bool ConfigStore::load(AppConfig &cfg) {
     cfg.voiceMicGain    = doc["voice_gain"] | 6;
     cfg.webUser         = doc["web_user"] | "admin";
     cfg.webPass         = doc["web_pass"] | "admin";
-    cfg.otaUrl          = doc["ota_url"] | "https://github.com/johestephan/esp32-ha-display/releases/latest/download/crowpanel_advance_7.bin";
+    cfg.otaUrl          = doc["ota_url"] | ("https://github.com/johestephan/esp32-ha-display/releases/latest/download/" DEFAULT_OTA_BIN_NAME);
     cfg.otaTriggerEntity = doc["ota_trigger_entity"] | "input_button.ha_display_ota";
     cfg.umEnabled       = doc["um_enabled"] | true;
-    cfg.umNodeName      = doc["um_node_name"] | "CrowPanel-7";
+    cfg.umNodeName      = doc["um_node_name"] | DEFAULT_NODE_NAME;
     cfg.umChannel       = doc["um_channel"] | 1;
     cfg.umTelemetrySec  = doc["um_telemetry_sec"] | 60;
     cfg.umMeshChannel   = doc["um_mesh_ch"] | (doc["um_custom_ch"] | "1");

@@ -288,6 +288,7 @@ static AlarmClockViewData buildAlarmClockData() {
 
 static void openAlarmClockScreen() {
     screenDimmed = false;
+    hw.fillOuterFrame(TFT_BLACK);
     hw.setBrightness(cfg.alarmNightBri);
     ui.drawAlarmClock(buildAlarmClockData());
 }
@@ -367,6 +368,7 @@ static void refreshFullScreen(bool forceDashboard) {
     }
 
     refreshHeader();
+    hw.fillOuterFrame(DashboardUI::COL_BG);
     String url = getWebUrl();
 
     if (WiFi.status() != WL_CONNECTED) {
@@ -769,6 +771,7 @@ static void onWifiConnected() {
             lastActivityMs = millis();
             hw.setBrightness(90);
             ui.drawOtaProgress(pct, status, isError);
+            hw.present(true);
         });
         otaInitialized = true;
     }
@@ -952,6 +955,21 @@ static void applyKeyboardSave() {
     }
 }
 
+static bool alarmDirtySave = false;
+static unsigned long alarmDirtyMs = 0;
+
+static void scheduleAlarmSave() {
+    alarmDirtySave = true;
+    alarmDirtyMs = millis();
+}
+
+static void flushAlarmSave() {
+    if (alarmDirtySave) {
+        alarmDirtySave = false;
+        ConfigStore::save(cfg);
+    }
+}
+
 static void handleTouch(int16_t x, int16_t y) {
     lastActivityMs = millis();
 
@@ -1029,45 +1047,46 @@ static void handleTouch(int16_t x, int16_t y) {
         }
 
         case HitArea::ALM_SET_BACK:
+            flushAlarmSave();
             openAlarmClockScreen();
             break;
 
         case HitArea::ALM_SET_TOGGLE:
             cfg.alarmEnabled = !cfg.alarmEnabled;
             alarmSnoozeActive = false;
-            ConfigStore::save(cfg);
+            scheduleAlarmSave();
             ui.drawAlarmSetup(buildAlarmClockData());
             break;
 
         case HitArea::ALM_SET_HOME_TOGGLE:
             cfg.alarmHomeEnabled = !cfg.alarmHomeEnabled;
-            ConfigStore::save(cfg);
+            scheduleAlarmSave();
             ui.drawAlarmSetup(buildAlarmClockData());
             break;
 
         case HitArea::ALM_SET_HOUR_DEC:
         case HitArea::ALM_SET_HOUR_INC:
             cfg.alarmHour = (uint8_t)((cfg.alarmHour + ((hit.area == HitArea::ALM_SET_HOUR_INC) ? 1 : 23)) % 24);
-            ConfigStore::save(cfg);
+            scheduleAlarmSave();
             ui.drawAlarmSetup(buildAlarmClockData());
             break;
 
         case HitArea::ALM_SET_MIN_DEC:
         case HitArea::ALM_SET_MIN_INC:
             cfg.alarmMinute = (uint8_t)((cfg.alarmMinute + ((hit.area == HitArea::ALM_SET_MIN_INC) ? 5 : 55)) % 60);
-            ConfigStore::save(cfg);
+            scheduleAlarmSave();
             ui.drawAlarmSetup(buildAlarmClockData());
             break;
 
         case HitArea::ALM_SET_REPEAT:
             cfg.alarmRepeat = (uint8_t)((cfg.alarmRepeat + 1) % 3);
-            ConfigStore::save(cfg);
+            scheduleAlarmSave();
             ui.drawAlarmSetup(buildAlarmClockData());
             break;
 
         case HitArea::ALM_SET_COLOR:
             cfg.alarmColor = (uint8_t)((cfg.alarmColor + 1) % 4);
-            ConfigStore::save(cfg);
+            scheduleAlarmSave();
             ui.drawAlarmSetup(buildAlarmClockData());
             break;
 
@@ -1075,8 +1094,8 @@ static void handleTouch(int16_t x, int16_t y) {
         case HitArea::ALM_SET_BRI_INC: {
             int nb = (int)cfg.alarmNightBri + ((hit.area == HitArea::ALM_SET_BRI_INC) ? 2 : -2);
             cfg.alarmNightBri = (uint8_t)constrain(nb, 1, 25);
-            ConfigStore::save(cfg);
-            ui.drawAlarmSetup(buildAlarmClockData());
+            scheduleAlarmSave();
+            ui.redrawAlarmNightBriOnly(cfg.alarmNightBri);
             break;
         }
 
@@ -1902,6 +1921,7 @@ void setup() {
     hw.setBrightness(cfg.brightness);
 
     ui.begin(&hw.gfx);
+    hw.present(true);
     lastActivityMs = millis();
 
     // UniversalMesh incoming callback (Channel 112 ALWAYS preempts as full-screen Emergency Alert,
@@ -1924,14 +1944,24 @@ void setup() {
         }
     });
 
-    // Home Assistant callbacks
+    // Home Assistant callbacks (skip redundant full-screen redraws when status didn't change)
     ha.setCallbacks(
         [](bool connected, const char *msg) {
-            refreshHeader();
-            ui.setToast(connected ? "HA Connected!" : (String("HA: ") + msg).c_str(),
-                        connected ? DashboardUI::COL_OK : DashboardUI::COL_WARN,
-                        getWebUrl().c_str());
-            if (ui.currentView() == ScreenView::SETTINGS_HA || ui.currentView() == ScreenView::SETTINGS_MENU) {
+            static bool prevConn = false;
+            static String prevMsg;
+            String curMsg = msg ? String(msg) : String("");
+            bool changed = (connected != prevConn) || (curMsg != prevMsg);
+            prevConn = connected;
+            prevMsg = curMsg;
+
+            if (!changed) return;
+
+            if (ui.currentView() == ScreenView::DASHBOARD || ui.currentView() == ScreenView::SETUP) {
+                refreshHeader();
+                ui.setToast(connected ? "HA Connected!" : (String("HA: ") + curMsg).c_str(),
+                            connected ? DashboardUI::COL_OK : DashboardUI::COL_WARN,
+                            getWebUrl().c_str());
+            } else if (ui.currentView() == ScreenView::SETTINGS_HA || ui.currentView() == ScreenView::SETTINGS_MENU) {
                 redrawCurrentSettingsView();
             }
         },
@@ -1962,7 +1992,13 @@ void setup() {
             return;
         }
         if (active) {
-            ui.drawSyncingScreen(scanned, kept);
+            static unsigned long lastSyncDrawMs = 0;
+            unsigned long now = millis();
+            if (scanned == 0 || now - lastSyncDrawMs >= 250) {
+                lastSyncDrawMs = now;
+                ui.drawSyncingScreen(scanned, kept);
+                hw.present(false);
+            }
         } else if (ui.currentView() == ScreenView::SYNCING) {
             if (cfg.alarmHomeEnabled) {
                 openAlarmClockScreen();
@@ -2190,6 +2226,9 @@ void loop() {
     web.loop();
     otaMgr.loop();
     meshNode.loop(cfg.brightness, ha.isConnected());
+    if (alarmDirtySave && (millis() - alarmDirtyMs >= 1500)) {
+        flushAlarmSave();
+    }
 
     bool wifiNow = (WiFi.status() == WL_CONNECTED);
     if (wifiNow && !prevWifiConnected) {
@@ -2237,16 +2276,31 @@ void loop() {
             if (ui.currentView() == ScreenView::ALARM_CLOCK) {
                 strncpy(lastClockStr, clk.c_str(), sizeof(lastClockStr) - 1);
                 ui.drawAlarmClock(buildAlarmClockData());
-            } else {
+            } else if (ui.currentView() == ScreenView::DASHBOARD || ui.currentView() == ScreenView::SETUP) {
                 refreshHeader();
             }
         }
     }
 
-    // Live-refresh UniversalMesh stats while viewing the UniversalMesh settings page
-    if (ui.currentView() == ScreenView::SETTINGS_UM && millis() - lastSettingsRefreshMs >= 3000) {
+    // Live-refresh UniversalMesh stats only when they actually change (avoids full-screen flicker)
+    if (ui.currentView() == ScreenView::SETTINGS_UM && millis() - lastSettingsRefreshMs >= 8000) {
         lastSettingsRefreshMs = millis();
-        redrawCurrentSettingsView();
+        static bool prevReg = false;
+        static uint32_t prevTx = 0, prevRx = 0, prevEmg = 0;
+        static uint8_t prevCh = 0;
+        static String prevWijk;
+        MeshStatusSnapshot ms = meshNode.getStatus();
+        String wijk = String(ms.homeWijkName) + ms.homeWijkMac;
+        if (ms.registered != prevReg || ms.txPackets != prevTx || ms.rxPackets != prevRx ||
+            ms.emergency112 != prevEmg || ms.channel != prevCh || wijk != prevWijk) {
+            prevReg = ms.registered;
+            prevTx = ms.txPackets;
+            prevRx = ms.rxPackets;
+            prevEmg = ms.emergency112;
+            prevCh = ms.channel;
+            prevWijk = wijk;
+            redrawCurrentSettingsView();
+        }
     }
 
     // Bedroom Alarm Clock scheduler & ringing chime loop
@@ -2322,15 +2376,22 @@ void loop() {
 
     // Capacitive touch polling with:
     //  - smooth continuous slider dragging in ENTITY_CONTROL
-    //  - short tap vs 480ms long-press on Dashboard tiles (hold -> dimmer/slider or tile config)
+    //  - short tap vs 480ms long-press on Dashboard tiles
+    //  - swipe left/right (Alarm <-> Tiles, Page Prev/Next, Settings Back)
+    //  - double-tap on Alarm Clock to jump straight to Dashboard tiles
     static unsigned long pressStartMs = 0;
+    static unsigned long lastReleaseTapMs = 0;
     static int16_t pressX = 0, pressY = 0;
+    static int16_t curX = 0, curY = 0;
+    static int16_t lastTapX = 0, lastTapY = 0;
     static bool longPressFired = false;
     static bool deferredDashboardTile = false;
 
     TouchPoint pt = hw.readTouch();
     if (pt.touched) {
         lastActivityMs = millis();
+        curX = pt.x;
+        curY = pt.y;
         if (!wasPressed) {
             wasPressed = true;
             pressStartMs = millis();
@@ -2344,10 +2405,13 @@ void loop() {
                 hw.setBrightness(effectiveActiveBrightness());
                 ui.setToast("Screen awake", DashboardUI::COL_CYAN, getWebUrl().c_str());
                 longPressFired = true; // consume wake touch
+            } else if (ui.currentView() == ScreenView::ALARM_CLOCK) {
+                // Defer to release so swipe left/right & double-tap work cleanly!
+                deferredDashboardTile = true;
             } else if (ui.currentView() == ScreenView::DASHBOARD) {
+                // Defer tile taps so swipe left/right & 480ms long-press both work cleanly!
                 HitResult h = ui.hitTest(pt.x, pt.y);
-                if (h.area == HitArea::TILE) {
-                    // Defer action until release (short tap) or 480ms hold (long press)
+                if (h.area == HitArea::TILE || h.area == HitArea::TILE_EMPTY) {
                     deferredDashboardTile = true;
                 } else if (millis() - lastTapMs >= 180) {
                     lastTapMs = millis();
@@ -2406,6 +2470,11 @@ void loop() {
         }
     } else {
         if (wasPressed) {
+            int16_t dx = (int16_t)(curX - pressX);
+            int16_t dy = (int16_t)(curY - pressY);
+            bool isSwipeLeft  = (dx <= -75 && abs(dx) > abs(dy) * 1.3f);
+            bool isSwipeRight = (dx >=  75 && abs(dx) > abs(dy) * 1.3f);
+
             if (draggingDeviceBri) {
                 draggingDeviceBri = false;
                 ConfigStore::save(cfg);
@@ -2414,6 +2483,39 @@ void loop() {
                 draggingSlider = false;
                 draggingSecondary = false;
                 commitControlSlider(sec);
+            } else if (ui.currentView() == ScreenView::ALARM_CLOCK && !longPressFired) {
+                unsigned long now = millis();
+                if (isSwipeLeft || isSwipeRight) {
+                    // Swipe left or right leaves Alarm Only screen straight for HA tiles!
+                    hw.setBrightness(effectiveActiveBrightness());
+                    refreshFullScreen(true);
+                    lastReleaseTapMs = 0;
+                } else if (pressY < 304 && now - lastReleaseTapMs <= 420 &&
+                           abs(pressX - lastTapX) <= 60 && abs(pressY - lastTapY) <= 60) {
+                    // Double-tap anywhere on the clock leaves Alarm Only screen for HA tiles!
+                    hw.setBrightness(effectiveActiveBrightness());
+                    refreshFullScreen(true);
+                    lastReleaseTapMs = 0;
+                } else {
+                    lastReleaseTapMs = now;
+                    lastTapX = pressX;
+                    lastTapY = pressY;
+                    // Bottom bar buttons & alarm toggle still respond to single tap
+                    if (pressY >= 304) {
+                        handleTouch(pressX, pressY);
+                    }
+                }
+                deferredDashboardTile = false;
+            } else if (ui.currentView() == ScreenView::DASHBOARD && (isSwipeLeft || isSwipeRight) && !longPressFired) {
+                deferredDashboardTile = false;
+                if (cfg.pages.size() > 1) {
+                    currentPage = isSwipeLeft
+                                      ? (currentPage + 1) % (int)cfg.pages.size()
+                                      : (currentPage - 1 + (int)cfg.pages.size()) % (int)cfg.pages.size();
+                    refreshFullScreen(true);
+                } else if (isSwipeRight && cfg.alarmHomeEnabled) {
+                    openAlarmClockScreen();
+                }
             } else if (deferredDashboardTile && !longPressFired) {
                 deferredDashboardTile = false;
                 lastTapMs = millis();
@@ -2424,5 +2526,6 @@ void loop() {
         deferredDashboardTile = false;
     }
 
+    hw.present(false);
     delay(8);
 }

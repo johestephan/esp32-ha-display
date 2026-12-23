@@ -3,8 +3,9 @@
 .pioenvs/
 .piolibdeps/
 
-# Build artifacts
+# Build artifacts (keep prebuilt Web Flasher binaries in docs/firmware/)
 *.bin
+!docs/firmware/*.bin
 *.elf
 *.hex
 *.map

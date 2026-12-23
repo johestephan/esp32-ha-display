@@ -1,0 +1,362 @@
+<!doctype html>
+<!--
+  ESP32 HA Display — One-Click Web Flasher & Prebuilt Firmware Portal
+  Copyright (c) 2026 Joerg 'PD8JO' Stephan
+  GitHub: https://github.com/johestephan/esp32-ha-display
+  License: Apache-2.0
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ESP32 HA Display &bull; Web Flasher</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+  :root {
+    --bg-primary: #050b09;
+    --bg-secondary: #08120e;
+    --bg-card: rgba(11, 24, 19, 0.86);
+    --border-subtle: rgba(52, 211, 153, 0.16);
+    --border-accent: rgba(16, 185, 129, 0.42);
+    --border-focus: #34d399;
+    --text-primary: #f0fdf6;
+    --text-secondary: #9cb8ac;
+    --text-muted: #658478;
+    --accent-emerald: #10b981;
+    --accent-emerald-bright: #34d399;
+    --accent-blue: #3b82f6;
+    --accent-purple: #8b5cf6;
+    --accent-warn: #f59e0b;
+    --brand-ribbon: linear-gradient(90deg, #059669 0%, #34d399 30%, #3b82f6 68%, #8b5cf6 100%);
+    --card-surface: linear-gradient(160deg, rgba(13, 29, 23, 0.90) 0%, rgba(9, 18, 22, 0.93) 65%, rgba(18, 13, 31, 0.90) 100%);
+    --font-display: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+    --font-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace;
+    --radius-sm: 4px;
+    --radius-md: 4px 14px 4px 14px;
+    --hc-contrast: 100%;
+    --hc-bright: 100%;
+  }
+  html.hc-high {
+    --bg-primary: #000000;
+    --bg-secondary: #000000;
+    --bg-card: #000000;
+    --card-surface: #040807;
+    --border-subtle: rgba(110, 231, 183, 0.62);
+    --border-accent: #34d399;
+    --border-focus: #fde047;
+    --text-primary: #ffffff;
+    --text-secondary: #e2f5ec;
+    --text-muted: #b7d7c9;
+  }
+  html.hc-max {
+    --bg-primary: #000000;
+    --bg-card: #000000;
+    --card-surface: #000000;
+    --border-subtle: #34d399;
+    --border-accent: #fde047;
+    --border-focus: #fde047;
+    --text-primary: #ffffff;
+    --text-secondary: #ffffff;
+    --text-muted: #e5e7eb;
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html { filter: contrast(var(--hc-contrast)) brightness(var(--hc-bright)); }
+  body {
+    background: var(--bg-primary); color: var(--text-primary);
+    font-family: var(--font-sans); line-height: 1.6;
+    min-height: 100vh; display: flex; flex-direction: column; overflow-x: hidden;
+  }
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: -2; pointer-events: none;
+    background-image: radial-gradient(rgba(52,211,153,.07) 1px, transparent 1px),
+                      radial-gradient(rgba(139,92,246,.05) 1px, transparent 1px);
+    background-size: 36px 36px; background-position: 0 0, 18px 18px;
+  }
+  h1, h2, h3, .brand, .nav-link, .nav-group-sum, .btn { font-family: var(--font-display); }
+  a { color: var(--accent-emerald-bright); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  .site-header {
+    position: sticky; top: 0; z-index: 100;
+    background: rgba(5,11,9,.92); backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .site-header::before { content: ""; display: block; height: 3px; background: var(--brand-ribbon); }
+  .header-inner {
+    max-width: 1320px; margin: 0 auto; padding: 0.6rem 1.25rem;
+    display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+  }
+  .brand { font-size: 1.15rem; font-weight: 700; display: flex; align-items: center; gap: 0.55rem; color: var(--text-primary); }
+  .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent-emerald-bright); box-shadow: 0 0 12px var(--accent-emerald); }
+  .header-tools { display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; }
+  .hc-box {
+    display: flex; align-items: center; gap: 0.5rem;
+    padding: 0.3rem 0.65rem; border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm); background: rgba(11,24,19,.85);
+    font-family: var(--font-mono); font-size: 0.78rem; color: var(--text-secondary);
+  }
+  .hc-box input[type=range] { width: 96px; accent-color: var(--accent-emerald-bright); cursor: pointer; }
+  .menu-toggle {
+    background: transparent; color: var(--text-primary);
+    border: 1px solid var(--border-accent); border-radius: var(--radius-sm);
+    padding: 0.35rem 0.7rem; font-size: 0.85rem; cursor: pointer;
+  }
+
+  .layout {
+    max-width: 1320px; width: 100%; margin: 0 auto; padding: 1.5rem 1.25rem 2rem;
+    display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 1.5rem; flex: 1;
+  }
+  .layout.nav-collapsed { grid-template-columns: minmax(0, 1fr); }
+  .layout.nav-collapsed .right-nav { display: none; }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .right-nav { order: -1; }
+  }
+
+  .hero {
+    background: var(--card-surface); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md); padding: 1.5rem 1.75rem; margin-bottom: 1.25rem;
+  }
+  .hero h1 { font-size: 1.85rem; line-height: 1.2; margin-bottom: 0.45rem; }
+  .hero p { color: var(--text-secondary); max-width: 68ch; }
+  .badge-row { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.9rem; }
+  .badge {
+    font-family: var(--font-mono); font-size: 0.75rem; padding: 0.22rem 0.55rem;
+    border-radius: 999px; border: 1px solid var(--border-accent); color: var(--accent-emerald-bright);
+    background: rgba(16,185,129,.10);
+  }
+  .badge.blue { border-color: rgba(59,130,246,.45); color: #93c5fd; background: rgba(59,130,246,.10); }
+  .badge.purple { border-color: rgba(139,92,246,.45); color: #d8b4fe; background: rgba(139,92,246,.10); }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(295px, 1fr)); gap: 1.15rem; margin-bottom: 1.25rem; }
+  .card {
+    background: var(--card-surface); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md); padding: 1.25rem 1.35rem;
+    display: flex; flex-direction: column; gap: 0.7rem;
+  }
+  .card.featured { border-color: var(--border-accent); }
+  .card h2 { font-size: 1.2rem; }
+  .card .meta { font-family: var(--font-mono); font-size: 0.78rem; color: var(--accent-emerald-bright); }
+  .card ul { margin-left: 1.1rem; color: var(--text-secondary); font-size: 0.92rem; }
+  .card li { margin-bottom: 0.25rem; }
+  .actions { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; margin-top: auto; padding-top: 0.5rem; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 0.35rem;
+    padding: 0.52rem 0.9rem; border-radius: var(--radius-sm); font-size: 0.88rem; font-weight: 600;
+    cursor: pointer; border: 1px solid var(--border-accent); background: rgba(16,185,129,.16);
+    color: var(--text-primary); text-decoration: none;
+  }
+  .btn:hover { background: rgba(16,185,129,.28); text-decoration: none; }
+  .btn.outline { background: transparent; border-color: var(--border-subtle); color: var(--text-secondary); }
+  .btn.outline:hover { border-color: var(--border-accent); color: var(--text-primary); }
+  esp-web-install-button { display: inline-block; }
+
+  .panel {
+    background: var(--card-surface); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md); padding: 1.25rem 1.35rem; margin-bottom: 1.15rem;
+  }
+  .panel h2 { font-size: 1.15rem; margin-bottom: 0.65rem; }
+  .panel ol, .panel ul { margin-left: 1.25rem; color: var(--text-secondary); }
+  .panel li { margin-bottom: 0.35rem; }
+  code { font-family: var(--font-mono); font-size: 0.86em; color: var(--accent-emerald-bright); background: rgba(0,0,0,.35); padding: 0.1rem 0.35rem; border-radius: 3px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+  th, td { text-align: left; padding: 0.55rem 0.6rem; border-bottom: 1px solid var(--border-subtle); }
+  th { color: var(--accent-emerald-bright); font-family: var(--font-display); font-weight: 600; }
+  td { color: var(--text-secondary); }
+
+  /* Right-side Collapsible Navigation Sidebar (StyleGuide rule) */
+  .right-nav {
+    position: sticky; top: 82px; align-self: start;
+    background: var(--card-surface); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md); padding: 0.9rem;
+  }
+  .nav-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem; font-family: var(--font-mono); font-size: 0.78rem; color: var(--text-muted); }
+  .nav-group { margin-bottom: 0.5rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); overflow: hidden; }
+  .nav-group-sum {
+    list-style: none; cursor: pointer; padding: 0.45rem 0.65rem;
+    font-size: 0.84rem; font-weight: 600; color: var(--accent-emerald-bright);
+    background: rgba(16,185,129,.08); display: flex; justify-content: space-between;
+  }
+  .nav-group-links { display: flex; flex-direction: column; padding: 0.25rem; }
+  .nav-link {
+    padding: 0.38rem 0.55rem; font-size: 0.86rem; color: var(--text-secondary);
+    border-radius: 3px; text-decoration: none;
+  }
+  .nav-link:hover { background: rgba(52,211,153,.12); color: var(--text-primary); text-decoration: none; }
+
+  .site-footer {
+    border-top: 1px solid var(--border-subtle); background: rgba(5,11,9,.94);
+    padding: 1rem 1.25rem; text-align: center; font-size: 0.86rem; color: var(--text-secondary);
+  }
+  .footer-inner {
+    max-width: 1320px; margin: 0 auto; display: flex; align-items: center;
+    justify-content: center; gap: 1rem; flex-wrap: wrap;
+  }
+  .footer-sep { color: var(--text-muted); }
+</style>
+</head>
+<body>
+
+<header class="site-header">
+  <div class="header-inner">
+    <div class="brand"><span class="brand-dot"></span>ESP32 HA Display &bull; Web Flasher</div>
+    <div class="header-tools">
+      <div class="hc-box" title="Visual Aid: Adjust contrast &amp; switch into High-Contrast Accessibility Mode">
+        <label for="hcSlider">Contrast</label>
+        <input id="hcSlider" type="range" min="0" max="100" value="0" aria-label="High contrast slider">
+        <span id="hcVal">0%</span>
+      </div>
+      <button class="menu-toggle" type="button" onclick="toggleNav()">Menu</button>
+    </div>
+  </div>
+</header>
+
+<div class="layout" id="mainLayout">
+  <main>
+    <section class="hero" id="top">
+      <h1>One-Click Firmware Flasher</h1>
+      <p>Flash prebuilt <strong>v1.3.2</strong> firmware directly from <strong>Chrome or Edge</strong> over USB — no PlatformIO, Python, or IDE needed. Includes Home Assistant WebSocket dashboards, True-Dark Bedroom Alarm Clock mode, wireless OTA updates, and <strong>UniversalMesh v2.0.0-beta.5</strong>.</p>
+      <div class="badge-row">
+        <span class="badge">Firmware v1.3.2</span>
+        <span class="badge blue">UniversalMesh v2.0.0-beta.5</span>
+        <span class="badge purple">Apache-2.0 Open Source</span>
+      </div>
+    </section>
+
+    <section class="cards" id="flashers">
+      <article class="card featured" id="crowpanel">
+        <div class="meta">ELECROW &bull; 800&times;480 IPS &bull; AUDIO + MIC</div>
+        <h2>CrowPanel Advance 7.0&quot;</h2>
+        <ul>
+          <li>ESP32-S3-N16R8 (16 MB Flash, 8 MB OPI PSRAM, V1.2&ndash;V1.5)</li>
+          <li>GT911 capacitive touch + STC8H1K28 ultra-dim backlight</li>
+          <li><strong>&ldquo;Okay Nabu&rdquo;</strong> on-device wake word + HA Assist TTS speaker</li>
+          <li>MotionBlinds sliders, Airco climate cards, Alarm Only mode &amp; OTA</li>
+        </ul>
+        <div class="actions">
+          <esp-web-install-button manifest="manifest-crowpanel-advance-7.json">
+            <button slot="activate" class="btn">Install via USB</button>
+          </esp-web-install-button>
+          <a class="btn outline" href="firmware/crowpanel_advance_7.factory.bin" download>Factory .bin</a>
+          <a class="btn outline" href="firmware/crowpanel_advance_7.bin" download>OTA .bin</a>
+        </div>
+      </article>
+
+      <article class="card featured" id="waveshare">
+        <div class="meta">WAVESHARE &bull; 1024&times;600 IPS &bull; BEDROOM CLOCK</div>
+        <h2>ESP32-S3-Touch-LCD-7B</h2>
+        <ul>
+          <li>ESP32-S3-N16R8 (16 MB Flash, 8 MB OPI PSRAM)</li>
+          <li>Native 1:1 sharp RGB565 panel (<code>esp_lcd_rgb_panel</code>)</li>
+          <li>CH32V003 smooth PWM backlight (<code>1%</code> True-Dark bedroom glow)</li>
+          <li>Swipe left/right, double-tap Alarm Only exit &amp; UniversalMesh node</li>
+        </ul>
+        <div class="actions">
+          <esp-web-install-button manifest="manifest-waveshare-s3-1024x600.json">
+            <button slot="activate" class="btn">Install via USB</button>
+          </esp-web-install-button>
+          <a class="btn outline" href="firmware/waveshare_s3_1024x600.factory.bin" download>Factory .bin</a>
+          <a class="btn outline" href="firmware/waveshare_s3_1024x600.bin" download>OTA .bin</a>
+        </div>
+      </article>
+    </section>
+
+    <section class="panel" id="devices">
+      <h2>All Supported Devices</h2>
+      <table>
+        <thead>
+          <tr><th>Board</th><th>MCU / Panel</th><th>Audio</th><th>Install Method</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Elecrow CrowPanel Advance 7.0&quot;</strong></td><td>ESP32-S3-N16R8, 800&times;480 IPS</td><td>PDM Mic + Speaker</td><td>Web Flasher / OTA</td></tr>
+          <tr><td><strong>Waveshare ESP32-S3-Touch-LCD-7B</strong></td><td>ESP32-S3-N16R8, 1024&times;600 IPS</td><td>No (HA event)</td><td>Web Flasher / OTA</td></tr>
+          <tr><td><strong>Arduino UNO Q + ST7793</strong></td><td>STM32U585 + Linux host, 400&times;240</td><td>No</td><td>Arduino IDE + Python Bridge</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel" id="steps">
+      <h2>First-Boot Setup Steps</h2>
+      <ol>
+        <li>Plug your board into USB (on Waveshare 7B, make sure the board switch is set to <strong>UART</strong> and use the <strong>UART</strong> USB-C port).</li>
+        <li>Click <strong>Install via USB</strong> above in Chrome or Edge and choose the serial port.</li>
+        <li>After reboot, join Wi-Fi AP <code>HA-Display-Setup</code> (password <code>hadisplay123</code>) and open <code>http://192.168.4.1</code>.</li>
+        <li>Sign in with default credentials <code>admin</code> / <code>admin</code> (changeable under <strong>Security</strong>), enter your Wi-Fi, Home Assistant URL + token, and UniversalMesh channel.</li>
+        <li>For bedroom use, open <strong>Alarm Clock</strong> and enable <strong>Alarm Only (Screen 1)</strong> + your preferred Night Glow (`1%–25%`) and color. Double-tap or swipe the clock to open HA tiles.</li>
+      </ol>
+    </section>
+
+    <section class="panel" id="ota">
+      <h2>Wireless OTA Updates</h2>
+      <p>Already running v1.2.0 or newer? You do not need USB again — download the <strong>OTA .bin</strong> for your board above and upload it inside your display&rsquo;s Web Console under <strong>OTA Firmware</strong> (or trigger it directly from Home Assistant via <code>input_button.ha_display_ota</code>).</p>
+    </section>
+  </main>
+
+  <aside class="right-nav" id="rightNav" aria-label="Page navigation">
+    <div class="nav-head">
+      <span>NAVIGATION</span>
+      <a href="#top" onclick="collapseAll(); return false;">Collapse</a>
+    </div>
+    <details class="nav-group" open>
+      <summary class="nav-group-sum"><span>Web Flasher</span><span>&#9662;</span></summary>
+      <div class="nav-group-links">
+        <a class="nav-link" href="#crowpanel">CrowPanel Advance 7.0&quot;</a>
+        <a class="nav-link" href="#waveshare">Waveshare 7B (1024&times;600)</a>
+      </div>
+    </details>
+    <details class="nav-group" open>
+      <summary class="nav-group-sum"><span>Docs &amp; Updates</span><span>&#9662;</span></summary>
+      <div class="nav-group-links">
+        <a class="nav-link" href="#devices">Supported Devices</a>
+        <a class="nav-link" href="#steps">First-Boot Setup</a>
+        <a class="nav-link" href="#ota">Wireless OTA .bin</a>
+      </div>
+    </details>
+    <details class="nav-group" open>
+      <summary class="nav-group-sum"><span>Project Links</span><span>&#9662;</span></summary>
+      <div class="nav-group-links">
+        <a class="nav-link" href="https://github.com/johestephan/esp32-ha-display" target="_blank" rel="noopener">GitHub Repository</a>
+        <a class="nav-link" href="https://github.com/johestephan/UniversalMesh" target="_blank" rel="noopener">UniversalMesh v2</a>
+      </div>
+    </details>
+  </aside>
+</div>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>&copy; 2026 Joerg &lsquo;PD8JO&rsquo; Stephan</span>
+    <span class="footer-sep">|</span>
+    <a href="https://github.com/johestephan/esp32-ha-display" target="_blank" rel="noopener">GitHub: johestephan/esp32-ha-display</a>
+  </div>
+</footer>
+
+<script>
+  const hcSlider = document.getElementById("hcSlider");
+  const hcVal = document.getElementById("hcVal");
+  function applyContrast(v) {
+    v = Math.max(0, Math.min(100, parseInt(v || "0", 10)));
+    hcSlider.value = v;
+    hcVal.textContent = v + "%";
+    const root = document.documentElement;
+    root.style.setProperty("--hc-contrast", (100 + Math.round(v * 0.45)) + "%");
+    root.style.setProperty("--hc-bright", (100 + Math.round(v * 0.14)) + "%");
+    root.classList.toggle("hc-high", v >= 35);
+    root.classList.toggle("hc-max", v >= 80);
+    try { localStorage.setItem("ha_display_flasher_hc", String(v)); } catch (e) {}
+  }
+  hcSlider.addEventListener("input", () => applyContrast(hcSlider.value));
+  try { applyContrast(localStorage.getItem("ha_display_flasher_hc") || "0"); } catch (e) { applyContrast(0); }
+
+  function toggleNav() {
+    document.getElementById("mainLayout").classList.toggle("nav-collapsed");
+  }
+  function collapseAll() {
+    document.querySelectorAll(".nav-group").forEach(d => d.open = false);
+  }
+</script>
+</body>
+</html>

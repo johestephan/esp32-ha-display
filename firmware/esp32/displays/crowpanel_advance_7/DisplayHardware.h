@@ -126,6 +126,9 @@ public:
     uint8_t getBrightness() const { return _brightnessPct; }
     bool isCoMcuDetected() const { return _coMcuOk; }
     uint8_t getTouchAddress() const { return _gt911Addr; }
+    void markDirty() {}
+    void fillOuterFrame(uint16_t color565) { (void)color565; }
+    void present(bool force = false) { (void)force; }
 
     TouchPoint readTouch();
 
